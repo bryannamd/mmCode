@@ -220,7 +220,7 @@ Claude Code에서는 `/probe`, Codex에서는 `$mmcode:probe`를 입력합니다
 - 시작: `/go <작업>. 끝까지 자동으로`라고 말합니다. 계획 초안을 쓰고 정할 것을 한 번에 묻습니다. "전부 추천대로"라고 답하면 끝날 때까지 묻지 않습니다.
 - 처음 쓰는 폴더라면 **먼저 그 폴더에서 `claude`를 한 번 열고 "Yes, I trust this folder"를 고릅니다.** 이 승인이 없으면 auto가 시작하지 않습니다. 세션을 넘길 때 새 세션이 확인 창에서 멈추기 때문입니다.
 - 무인 실행 중 승인 창에서 멈추지 않도록, 시작 질문에서 **이 프로젝트에만 Bash 전체 허용**을 넣을지 묻습니다. 승인하면 `.claude/settings.local.json`에 넣고, 끝나면 넣은 것만 자동으로 뺍니다. 원래 있던 설정은 건드리지 않습니다.
-- 전역 설정에 `rm -r`·`rm -f`를 묻는 규칙이 있으면 Bash 전체 허용으로도 승인 창이 뜹니다. 임시 폴더 정리 때문에 멈추지 않게 하려면 `scripts/hooks/rm-temp-allow.py`를 `~/.claude/hooks/`에 복사하고, `~/.claude/settings.json`의 `hooks.PermissionRequest`에 `Bash` matcher로 `/usr/bin/python3 ~/.claude/hooks/rm-temp-allow.py`를 등록합니다. 이 훅은 auto 모드에서 `/tmp`, 이 세션의 scratchpad, macOS 임시 폴더(`/var/folders/…/T/`) 안만 지우는 `rm`만 허용합니다. 그 밖의 `rm`과 판단이 애매한 명령(따옴표·변수·상대 경로·`..` 포함)은 평소대로 묻습니다. 허용한 명령은 `~/.claude/logs/rm-temp-allow.log`에 남습니다.
+- 전역 설정에 `rm -r`·`rm -f`를 묻는 규칙이 있으면 Bash 전체 허용으로도 승인 창이 뜹니다. 임시 폴더 정리 때문에 멈추지 않게 하려면 `scripts/hooks/rm-temp-allow.py`를 `~/.claude/hooks/`에 복사하고, `~/.claude/settings.json`의 `hooks.PermissionRequest`와 `hooks.PreToolUse` 두 곳에 `Bash` matcher로 `/usr/bin/python3 ~/.claude/hooks/rm-temp-allow.py`를 등록합니다. 이 훅은 auto 모드에서 두 가지를 합니다. 첫째, `/tmp`, 이 세션의 scratchpad, macOS 임시 폴더(`/var/folders/…/T/`) 안만 지우는 `rm`을 묻지 않고 허용합니다. 둘째, 형식이 틀린 `rm`(상대 경로·변수·따옴표·`..`·다른 명령과 섞임)은 승인 창을 띄우지 않고 거절하고, 에이전트에게 올바른 형식을 알려 다시 부르게 합니다. 형식은 맞지만 임시 폴더 밖을 지우는 `rm`은 평소대로 묻습니다. 허용·거절한 명령은 `~/.claude/logs/rm-temp-allow.log`에 남습니다.
 - 시간 상한은 실제로 일한 시간만 셉니다. 멈춰서 사람을 기다린 시간은 빠집니다.
 - 끝나면 완료 보고에 `close 불필요` 또는 `close 필요`가 적혀 있습니다. `close 필요`일 때만 "close 해줘"라고 말합니다.
 

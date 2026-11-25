@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""PermissionRequest 훅: 임시 경로만 지우는 rm 은 auto 모드에서 묻지 않고 허용한다.
+"""auto 모드에서 rm 때문에 승인 창이 뜨지 않게 하는 훅. 두 이벤트에 등록한다.
 
-허용이 아니면 아무것도 출력하지 않는다. 그러면 평소대로 승인 창이 뜬다(거절은 하지 않는다).
-판단이 애매하면 항상 "출력 없음" 쪽으로 간다.
+- PermissionRequest: 임시 경로만 지우는 rm 은 묻지 않고 허용한다.
+- PreToolUse: 형식이 틀린 rm(상대 경로·변수·따옴표·다른 명령과 섞임)은 승인 창을 띄우지 않고 거절한다.
+  거절 사유에 올바른 형식을 적어 에이전트가 다시 부르게 한다. 새로 허용하는 것은 없다.
+  형식은 맞지만 임시 경로 밖을 지우는 rm 은 거절하지 않는다. 평소대로 승인 창이 뜬다.
+
+둘 다 판단이 애매하면 항상 "출력 없음" 쪽으로 간다. 그러면 평소대로 승인 창이 뜬다.
 
 허용 조건(전부 만족):
 - permission_mode 가 auto.
@@ -19,6 +23,7 @@
 import json
 import os
 import re
+import shlex
 import sys
 import time
 
@@ -56,7 +61,8 @@ def under_root(real, session_id, globbed_last):
     return False
 
 
-def safe_path(tok, session_id, allow_glob):
+def safe_path(tok, session_id, allow_glob, roots=True):
+    """roots=False 면 형식(절대 경로, .. 없음, 글롭 위치)만 보고 뿌리는 보지 않는다."""
     if not tok.startswith("/") or "//" in tok:
         return False
     trailing = tok.endswith("/")
@@ -69,8 +75,12 @@ def safe_path(tok, session_id, allow_glob):
     if globbed[-1]:
         if not allow_glob or trailing:
             return False
+        if not roots:
+            return True
         parent = os.path.realpath("/" + "/".join(comps[:-1]))
         return under_root(parent + "/" + comps[-1], session_id, True)
+    if not roots:
+        return True
     path = "/" + "/".join(comps)
     parent = os.path.realpath(os.path.dirname(path))
     # 링크 자체를 지우는 경우와, 링크를 따라가는 경우(끝 슬래시) 둘 다 뿌리 안이어야 한다.
@@ -79,7 +89,7 @@ def safe_path(tok, session_id, allow_glob):
     )
 
 
-def safe_rm(args, session_id):
+def safe_rm(args, session_id, roots=True):
     targets = []
     opts_done = False
     for a in args:
@@ -90,26 +100,26 @@ def safe_rm(args, session_id):
                 return False
         else:
             targets.append(a)
-    return bool(targets) and all(safe_path(t, session_id, True) for t in targets)
+    return bool(targets) and all(safe_path(t, session_id, True, roots) for t in targets)
 
 
-def safe_mkdir(args, session_id):
+def safe_mkdir(args, session_id, roots=True):
     paths = [a for a in args if a not in ("-p", "-v", "-pv", "-vp")]
     if any(a.startswith("-") for a in paths):
         return False
-    return bool(paths) and all(safe_path(p, session_id, False) for p in paths)
+    return bool(paths) and all(safe_path(p, session_id, False, roots) for p in paths)
 
 
-def safe_segment(words, session_id):
+def safe_segment(words, session_id, roots=True):
     if words and words[0] == "rtk":
         words = words[1:]
     if not words:
         return False
     cmd, args = words[0], words[1:]
     if cmd in ("rm", "/bin/rm"):
-        return safe_rm(args, session_id)
+        return safe_rm(args, session_id, roots)
     if cmd == "mkdir":
-        return safe_mkdir(args, session_id)
+        return safe_mkdir(args, session_id, roots)
     if cmd == "cd":
         return len(args) == 1 and not has_glob(args[0])
     if cmd in ("echo", "true", ":", "pwd"):
@@ -117,8 +127,9 @@ def safe_segment(words, session_id):
     return False
 
 
-def decide(command, session_id):
-    """허용이면 True. rm 이 하나도 없으면 False(이 훅이 맡을 일이 아니다)."""
+def decide(command, session_id, roots=True):
+    """허용이면 True. rm 이 하나도 없으면 False(이 훅이 맡을 일이 아니다).
+    roots=False 면 형식만 본다(대상이 임시 경로 안인지는 보지 않는다)."""
     if not isinstance(command, str) or not command.strip():
         return False
     cmd = SAFE_REDIRECT.sub(" ", command)
@@ -132,7 +143,57 @@ def decide(command, session_id):
     saw_rm = any(
         (s[1] if s[0] == "rtk" and len(s) > 1 else s[0]) in ("rm", "/bin/rm") for s in segments
     )
-    return saw_rm and all(safe_segment(s, session_id) for s in segments)
+    return saw_rm and all(safe_segment(s, session_id, roots) for s in segments)
+
+
+OPS = set("();<>|&")
+LEAD = {"do", "then", "else", "{", "!", "time"}
+DENY_REASON = (
+    "rm 형식 위반(auto 모드). 이 형태는 사용자 승인 창을 띄워 작업을 멈추므로 실행하지 않았다. "
+    "이렇게 다시 불러라: "
+    "(1) rm 만 든 별도 Bash 호출로 부른다. 다른 명령과 ; && | 로 잇지 않는다. "
+    "(2) 대상은 절대 경로 전체로 적는다. 변수($S), 따옴표, ~, .., 상대 경로를 쓰지 않는다. "
+    "(3) /tmp, 이 세션 scratchpad, /var/folders/…/T/ 안의 경로는 묻지 않고 실행된다. "
+    "예: rm -rf /private/tmp/claude-501/<프로젝트>/<세션>/scratchpad/work/r1 . "
+    "임시 폴더를 새로 만들 때는 rm 대신 새 이름을 쓰거나 mktemp -d 를 쓴다. "
+    "저장소 안 파일은 지우지 말고 보고에 '삭제 가능'으로 적는다."
+)
+
+
+def asks_rm(command):
+    """`rm -r…`·`rm -f…` 로 시작하는 조각이 있으면 True(전역 ask 규칙이 묻는 형태).
+    따옴표가 줄을 넘거나 heredoc 뒤처럼 판단이 애매하면 False."""
+    if not isinstance(command, str):
+        return False
+    for line in command.split("<<", 1)[0].split("\n"):
+        try:
+            lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+            lex.whitespace_split = True
+            toks = list(lex)
+        except ValueError:
+            return False
+        seg = []
+        for t in toks + [";"]:
+            if all(c in OPS for c in t):
+                while seg and seg[0] in LEAD:
+                    seg = seg[1:]
+                if seg and seg[0] == "rtk":
+                    seg = seg[1:]
+                if len(seg) > 1 and seg[0] in ("rm", "/bin/rm") and seg[1][:2] in ("-r", "-f"):
+                    return True
+                seg = []
+            else:
+                seg.append(t)
+    return False
+
+
+def log(kind, command):
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        with open(LOG, "a") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\t" + kind + "\t" + command.replace("\n", "\\n")[:400] + "\n")
+    except Exception:
+        pass
 
 
 def main():
@@ -143,18 +204,32 @@ def main():
     if data.get("tool_name") != "Bash" or data.get("permission_mode") != "auto":
         return
     command = (data.get("tool_input") or {}).get("command")
+    session_id = data.get("session_id") or ""
+    if data.get("hook_event_name") == "PreToolUse":
+        try:
+            bad = asks_rm(command) and not decide(command, session_id, roots=False)
+        except Exception:
+            return
+        if bad:
+            log("deny", command)
+            json.dump(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": DENY_REASON,
+                    }
+                },
+                sys.stdout,
+            )
+        return
     try:
-        ok = decide(command, data.get("session_id") or "")
+        ok = decide(command, session_id)
     except Exception:
         return
     if not ok:
         return
-    try:
-        os.makedirs(os.path.dirname(LOG), exist_ok=True)
-        with open(LOG, "a") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\tallow\t" + command + "\n")
-    except Exception:
-        pass
+    log("allow", command)
     json.dump(
         {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}},
         sys.stdout,

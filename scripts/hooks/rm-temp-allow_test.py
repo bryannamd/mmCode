@@ -139,5 +139,60 @@ if p.returncode != 0 or p.stdout:
     fail += 1
     print("잘못된 입력 처리 실패")
 
-print("실패 %d건 (허용 %d, 묻기 %d 사례)" % (fail, len(ALLOW), len(ASK)))
+# PreToolUse: 형식이 틀린 rm 은 auto 모드에서 거절한다. 형식이 맞거나 rm 이 아니면 조용하다.
+DENY = [
+    "rm -rf r1 && mkdir r1 && cd r1 && git init -q",
+    "rm -f CaseT",
+    "S=/tmp/x; rm -rf $S/run1",
+    "cd /x; S=/tmp/a; rm -f $S/perf.txt; cargo test",
+    "rm -rf /tmp/foo && git push",
+    "rm -rf /tmp/foo | cat",
+    "rm -rf ./build",
+    "rm -rf ~/x",
+    'rm -rf "/tmp/a b"',
+    "rtk rm -rf node_modules",
+    "for i in 1 2; do rm -rf x$i; done",
+    "rm -rf /tmp/../Users/bryan",
+    "echo hi\nrm -rf build",
+    "(rm -rf out)",
+]
+QUIET = [
+    "rm -rf /tmp/foo",
+    "rm -rf /tmp/foo && mkdir -p /tmp/foo && echo done",
+    "rm -rf /Users/bryan/proj/node_modules",  # 형식은 맞다. 승인 창에서 사용자가 정한다.
+    "rm file.txt",  # ask 규칙에 안 걸린다
+    "ls /tmp",
+    "git rm -r foo",
+    'echo "rm -rf x"',
+    "git commit -m 'rm -rf 를 막는다'",
+    "git commit -F - <<'EOF'\nrm -rf 를 물으면 멈춘다\nEOF",
+    'git commit -m "첫 줄\nrm -rf x 둘째 줄"',
+    "find . -name x -exec rm -rf {} +",
+    "grep -n 'rm -rf' a.sh; echo done",
+]
+
+
+def pre(cmd, mode="auto"):
+    rc, out = run({"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": SID,
+                   "permission_mode": mode, "tool_input": {"command": cmd}})
+    if rc != 0:
+        return "error"
+    if not out:
+        return "quiet"
+    return json.loads(out)["hookSpecificOutput"]["permissionDecision"]
+
+
+for c in DENY:
+    if pre(c) != "deny":
+        fail += 1
+        print("거절이어야 함:", repr(c))
+    if pre(c, "default") != "quiet":
+        fail += 1
+        print("auto 가 아닌데 거절함:", repr(c))
+for c in QUIET:
+    if pre(c) != "quiet":
+        fail += 1
+        print("조용해야 함:", repr(c))
+
+print("실패 %d건 (허용 %d, 묻기 %d, 거절 %d, 조용 %d 사례)" % (fail, len(ALLOW), len(ASK), len(DENY), len(QUIET)))
 sys.exit(1 if fail else 0)
