@@ -10,6 +10,21 @@ Herdr 안(`HC_TERMINAL_ID`가 있음)에서 `hc run`으로 일꾼·검토자·�
 - 숨긴 직후 `숨겨서 N개 실행: <이름들>`을 한 줄로 알린다.
 - `--no-parent`로 띄우는 것(relay 세션 교체)은 내 세션이 끝나도 남는다. 숨기지 않는다.
 
+## 1.1 agy를 대화형으로 띄울 때: 폴더 신뢰 창 막기
+
+agy(Antigravity CLI)는 처음 여는 폴더마다 `Trust this folder?` 창을 띄우고 멈춘다(`hc get`의 `status.kind: permission`). 에이전트가 대신 답할 수 없으므로 띄울 때부터 막는다.
+
+```bash
+hc run --bg --name <이름> --cwd "<폴더>" <라벨> agy --settings "{\"trustedWorkspaces\":[\"<폴더>\"]}"
+```
+
+- `<폴더>`는 `--cwd`와 같은 절대 경로 문자열을 쓴다. 상위 폴더만 신뢰 목록에 넣으면 창이 뜬다(하위로 이어지지 않는다).
+- `--settings`는 이번 실행에만 적용되고 `~/.gemini/antigravity-cli/settings.json`에 저장되지 않는다. 전역 설정의 허용 목록(`permissions.allow`)은 그대로 합쳐진다. agy 설정을 바꾸는 것이 아니다.
+- `--dangerously-skip-permissions`는 도구 권한 창만 자동 승인하고 이 창은 막지 못한다. 쓰지 않는다.
+- 작업 폴더 안 파일 쓰기는 기본 모드(`auto`)에서도 확인 창 없이 된다. 그 밖의 명령 실행은 여전히 권한 창이 뜰 수 있어 지시에 "run_command는 쓰지 말고 view_file만 써"를 넣는다.
+- `agy -p`(비대화형, pair 3절)는 이 창이 뜨지 않는다.
+- 근거: 2026-11-26 직접 시험(agy, 새 폴더 6곳). 인자 없음·`--dangerously-skip-permissions`·상위 폴더 신뢰는 창이 떴고, `--settings` 정확한 경로는 뜨지 않았다. `-p`는 뜨지 않았다.
+
 ## 2. 숨긴 터미널에서 일어나는 일
 
 | 상황 | 에이전트(claude·codex·agy) | 스크립트(bash 등) |
