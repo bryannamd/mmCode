@@ -1,0 +1,17 @@
+{
+  "description": "컨텍스트 사용률이 70%를 넘으면 새 세션 인계를 권하는 안내를 넣는다(Claude Code·Codex 공용)",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/context-guard.py"],
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
