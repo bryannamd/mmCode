@@ -6,7 +6,12 @@
   거절 사유에 올바른 형식을 적어 에이전트가 다시 부르게 한다. 새로 허용하는 것은 없다.
   형식은 맞지만 임시 경로 밖을 지우는 rm 은 거절하지 않는다. 평소대로 승인 창이 뜬다.
 
-둘 다 판단이 애매하면 항상 "출력 없음" 쪽으로 간다. 그러면 평소대로 승인 창이 뜬다.
+- PreToolUse(모든 모드): `rtk proxy`·`rtk bypass` 로 감싼 `rm -r/-f` 와 git 변경 명령은 거절한다.
+  전역 ask·deny 규칙은 명령 앞부분만 보므로 감싼 명령은 걸리지 않는다. 감싸지 않은 형태로 다시 부르게 한다.
+  읽기 명령(grep·cat·git log 등)을 감싼 것은 건드리지 않는다.
+
+rm 판단이 애매하면 항상 "출력 없음" 쪽으로 간다. 그러면 평소대로 승인 창이 뜬다.
+감싼 명령을 나누지 못하면(따옴표가 줄을 넘음) 명령 전체에서 찾는다. 이때는 거절 쪽으로 간다.
 
 허용 조건(전부 만족):
 - permission_mode 가 auto.
@@ -160,31 +165,89 @@ DENY_REASON = (
 )
 
 
-def asks_rm(command):
-    """`rm -r…`·`rm -f…` 로 시작하는 조각이 있으면 True(전역 ask 규칙이 묻는 형태).
-    따옴표가 줄을 넘거나 heredoc 뒤처럼 판단이 애매하면 False."""
-    if not isinstance(command, str):
-        return False
-    for line in command.split("<<", 1)[0].split("\n"):
-        try:
-            lex = shlex.shlex(line, posix=True, punctuation_chars=True)
-            lex.whitespace_split = True
-            toks = list(lex)
-        except ValueError:
-            return False
+def segments(command):
+    """명령을 단순 명령 하나씩의 단어 목록으로 나눠 낸다.
+    heredoc 본문은 건너뛰고 그 뒤 줄은 계속 본다(본문 뒤 줄의 rm 을 놓쳐 승인 창이 떴다. 2026-11-27).
+    따옴표가 줄을 넘으면 ValueError 를 낸다."""
+    tags = []  # 아직 안 닫힌 heredoc 의 (끝 표시, 앞 탭 무시 여부)
+    for line in command.split("\n"):
+        if tags:
+            tag, dash = tags[0]
+            if (line.lstrip("\t") if dash else line) == tag:
+                tags.pop(0)
+            continue
+        lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        toks = list(lex) + [";"]
         seg = []
-        for t in toks + [";"]:
+        for i, t in enumerate(toks):
             if all(c in OPS for c in t):
+                if t.endswith("<<") and not t.endswith("<<<"):  # `<<<` 는 heredoc 이 아니다
+                    word = toks[i + 1]
+                    dash = word.startswith("-")
+                    if dash:
+                        word = word[1:] or toks[i + 2]
+                    tags.append((word, dash))
                 while seg and seg[0] in LEAD:
                     seg = seg[1:]
-                if seg and seg[0] == "rtk":
-                    seg = seg[1:]
-                if len(seg) > 1 and seg[0] in ("rm", "/bin/rm") and seg[1][:2] in ("-r", "-f"):
-                    return True
+                if seg:
+                    yield seg
                 seg = []
             else:
                 seg.append(t)
+
+
+def asks_rm(command):
+    """`rm -r…`·`rm -f…` 로 시작하는 조각이 있으면 True(전역 ask 규칙이 묻는 형태).
+    따옴표가 줄을 넘어 판단이 애매하면 False."""
+    if not isinstance(command, str):
+        return False
+    try:
+        for seg in segments(command):
+            if seg[0] == "rtk":
+                seg = seg[1:]
+            if len(seg) > 1 and seg[0] in ("rm", "/bin/rm") and seg[1][:2] in ("-r", "-f"):
+                return True
+    except ValueError:
+        return False
     return False
+
+
+# rtk proxy·bypass 는 뒤 명령을 그대로 실행한다. 감싼 명령에서 전역 ask·deny 규칙과 같은 대상을 찾는다.
+PROXY_WORDS = ("proxy", "bypass")  # bypass 가 새 이름이고 proxy 는 옛 이름이다(rtk 1.1.0)
+PROXY_READ = {"grep", "egrep", "fgrep", "rg", "cat", "head", "tail", "wc", "ls"}  # 인자가 실행되지 않는 명령
+PROXY_RM = re.compile(r"(?<![\w-])rm\s+(?:-\S+\s+)*(?:-[a-zA-Z]*[rRf]|--recursive|--force)")
+PROXY_GIT = re.compile(
+    r"(?<![\w-])git\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*?"  # git 뒤의 전역 옵션(-C 경로 등)
+    r"(?:(?:push|rebase|stash|restore|clean)(?![\w-])"
+    r"|reset\s+(?:\S+\s+)*?--hard|checkout\s+--|branch\s+(?:\S+\s+)*?-D(?![\w-]))"
+)
+PROXY_REASON = (
+    "rtk proxy(bypass) 로 감싼 rm -r/-f 와 git push·rebase·stash·restore·reset --hard·clean·checkout --·branch -D 는 "
+    "실행하지 않았다. 감싸면 전역 확인·차단 규칙을 건너뛰기 때문이다. "
+    "rtk proxy 를 빼고 같은 명령을 다시 불러라. 그러면 평소 규칙이 허용·확인·거절을 정한다. "
+    "rtk proxy 는 원본 출력이 필요한 읽기 명령에만 쓴다. 다른 방법으로 돌아가지 않는다."
+)
+
+
+def proxy_danger(command):
+    """`rtk proxy`·`rtk bypass` 로 감싼 rm -r/-f·git 변경 명령이 있으면 True."""
+    if not isinstance(command, str) or not re.search(r"rtk\s+(?:proxy|bypass)\s", command):
+        return False
+    try:
+        texts = []
+        for seg in segments(command):
+            for i in range(len(seg) - 2):
+                if os.path.basename(seg[i]) == "rtk" and seg[i + 1] in PROXY_WORDS:
+                    inner = seg[i + 2 :]
+                    while inner and inner[0].startswith("-"):  # --skip-env
+                        inner = inner[1:]
+                    if inner and os.path.basename(inner[0]) not in PROXY_READ:
+                        texts.append(" ".join(inner))
+                    break
+    except Exception:
+        texts = [command]  # 나누지 못하면 전체에서 찾는다
+    return any(PROXY_RM.search(t) or PROXY_GIT.search(t) for t in texts)
 
 
 def log(kind, command):
@@ -196,32 +259,43 @@ def log(kind, command):
         pass
 
 
+def deny(reason):
+    json.dump(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }
+        },
+        sys.stdout,
+    )
+
+
 def main():
     try:
         data = json.load(sys.stdin)
     except Exception:
         return
-    if data.get("tool_name") != "Bash" or data.get("permission_mode") != "auto":
+    if data.get("tool_name") != "Bash":
         return
     command = (data.get("tool_input") or {}).get("command")
+    pre = data.get("hook_event_name") == "PreToolUse"
+    if pre and proxy_danger(command):  # 모든 모드에서 본다. 감싼 명령은 어느 모드에서도 규칙에 안 걸린다.
+        log("deny-proxy", command)
+        deny(PROXY_REASON)
+        return
+    if data.get("permission_mode") != "auto":
+        return
     session_id = data.get("session_id") or ""
-    if data.get("hook_event_name") == "PreToolUse":
+    if pre:
         try:
             bad = asks_rm(command) and not decide(command, session_id, roots=False)
         except Exception:
             return
         if bad:
             log("deny", command)
-            json.dump(
-                {
-                    "hookSpecificOutput": {
-                        "hookEventName": "PreToolUse",
-                        "permissionDecision": "deny",
-                        "permissionDecisionReason": DENY_REASON,
-                    }
-                },
-                sys.stdout,
-            )
+            deny(DENY_REASON)
         return
     try:
         ok = decide(command, session_id)
