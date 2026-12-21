@@ -7,6 +7,7 @@
 # hc 실행 파일: ROTATE_HC_BIN (없으면 hc). 시험에서 가짜 hc 로 바꿀 때 쓴다.
 # 새 터미널은 --no-parent 로 띄운다. 부모가 있으면 이 세션이 끝날 때 새 세션도 같이 끝난다.
 # 내 터미널의 herdr.space·herdr.tab 라벨을 그대로 붙여 같은 탭의 새 패널로 보이게 한다. 라벨이 없으면 화면에 안 보이는 터미널로 띄운다.
+# 이 세션의 터미널은 handoff.sh 가 닫는다: 교체에 성공하면 닫기를 예약하고, 이 턴이 끝나면 감시 터미널이 닫는다(새 세션에 맡기지 않는다).
 # 이후 명령은 이름이 아니라 hc run 이 돌려준 주소로 겨냥한다.
 # 인계 문서에 '모드: auto' 줄이 있으면 auto 모드다(references/DESIGN-auto.md 3절 11단계·9절).
 #   연번 예약(claim): 새 세션 준비 확인 뒤·프롬프트 전송 전. goal/.lock 아래에서 읽기·+1·쓰기를 한 번에 해서
@@ -30,7 +31,6 @@ set -- ${pos[@]+"${pos[@]}"}
 [ $# -ge 2 ] && [ -n "$1" ] && [ -n "$2" ] || { echo "사용: rotate.sh [--print-prompt] <prefix> <HANDOFF.md> [PLAN.md]" >&2; exit 2; }
 prefix=$1; handoff=$2; plan=${3:-}
 hc_bin=${ROTATE_HC_BIN:-hc}
-[ "$print_only" = 1 ] || [ -n "${HC_TERMINAL_ID:-}" ] || { echo "Herdr 밖이다. 인계 문서만 갱신하고 사용자에게 새 세션 시작을 안내하라." >&2; exit 3; }
 [ -f "$handoff" ] || { echo "인계 문서 없음: $handoff" >&2; exit 2; }
 [ "$print_only" = 1 ] || command -v jq >/dev/null || { echo "jq 필요" >&2; exit 2; }
 [ "$print_only" = 1 ] || command -v python3 >/dev/null || { echo "python3 필요" >&2; exit 2; }
@@ -53,7 +53,8 @@ auto=0; if grep -Eq '^[[:space:]]*모드:[[:space:]]*auto([^A-Za-z0-9_-]|$)' "$h
 state="$(dirname "$handoff")/goal/state.json"
 prompt="$handoff 의 재개 지시부터 진행(mmcode:relay 스킬 resume 모드)."
 [ -n "$plan" ] && prompt="$prompt 계획: $plan."
-[ -z "${HC_TERMINAL_ID:-}" ] || prompt="$prompt 이전 세션 터미널 $HC_TERMINAL_ID 는 hc get 으로 idle·done 확인 후 hc kill 뒤 hc rm 으로 닫을 것."
+# 닫기 예약은 이 스크립트가 직접 새 세션을 띄울 때만 된다. 프롬프트만 출력할 때는 새 세션에 닫기를 부탁한다.
+[ "$print_only" = 0 ] || [ -z "${HC_TERMINAL_ID:-}" ] || prompt="$prompt 이전 세션 터미널 $HC_TERMINAL_ID 는 hc get 으로 idle·done 확인 후 hc kill 뒤 hc rm 으로 닫을 것."
 prompt="$prompt 첫 응답에 status.sh 상태표를 표시할 것."
 if [ "$auto" = 1 ]; then
   prompt="$prompt 이 계획은 모드 auto 다. $state 와 재개 블록·상태표만 읽고,"
@@ -68,6 +69,12 @@ if [ "$auto" = 1 ]; then
   python3 -I -c 'import json, sys; sys.exit(0 if isinstance(json.load(open(sys.argv[1], encoding="utf-8")), dict) else 1)' "$state" 2>/dev/null \
     || { echo "auto 모드인데 state.json 이 없거나 JSON 객체가 아니다: $state" >&2; exit 2; }
 fi
+
+# Codex 배경 서버를 거친 세션은 HC_TERMINAL_ID 가 비었거나 남의 주소·사라진 주소다. 검증한 주소로 바꾼다.
+handoff_sh="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/handoff.sh"
+self_ok=0
+if me=$(HANDOFF_HC_BIN="$hc_bin" bash "$handoff_sh" --whoami "rotate.sh $prefix $handoff" 2>/dev/null); then self_ok=1; export HC_TERMINAL_ID=$me; fi
+[ -n "${HC_TERMINAL_ID:-}" ] || { echo "Herdr 밖이다. 인계 문서만 갱신하고 사용자에게 새 세션 시작을 안내하라." >&2; exit 3; }
 
 # 인계 문서·state.json 을 임시 파일 + rename 으로 고친다(중간에 죽어도 원본이 온전하다).
 #   edit_file state <키> <JSON 값>   goal/state.json 한 키를 쓴다
@@ -262,4 +269,6 @@ if [ "$sent" != 1 ]; then
 fi
 # 일반 모드: 전송 성공 후에만 세션 연번을 올린다. 새 세션이 재개 4단계에서 이미 올렸을 수 있으므로 하한만 보장한다.
 if [ "$auto" != 1 ]; then ensure_serial || echo "경고: 세션 연번 줄을 찾지 못해 올리지 못했다. 인계 문서의 연번을 확인하라." >&2; fi
-echo "교체 완료: terminal=$term name=$name (#$next) effort=${effort:-기본값}. 이 세션은 여기서 종료한다(자기 터미널은 닫지 않는다)."
+closing="경고: 이 터미널의 닫기를 예약하지 못했다. 새 세션이 같은 탭에 있으므로 탭을 닫지 말고 이 패널(${HC_TERMINAL_ID:-})만 닫아 달라고 사용자에게 알린다."
+if [ "$self_ok" = 1 ] && HANDOFF_HC_BIN="$hc_bin" bash "$handoff_sh" --reserve "$HC_TERMINAL_ID" "$term" >&2; then closing="이 턴이 끝나면 이 터미널($HC_TERMINAL_ID)은 자동으로 닫힌다."; fi
+echo "교체 완료: terminal=$term name=$name (#$next) effort=${effort:-기본값}. 이 세션은 여기서 종료한다. $closing"

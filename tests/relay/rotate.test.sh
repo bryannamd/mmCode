@@ -28,12 +28,14 @@ case "${1:-}" in
   get)
     # 새 터미널(t1 이 아닌 주소)의 상태를 FAKE_TERM_STATUS(hc get 의 status 객체 JSON)로 정한다
     if [ "${3:-}" != t1 ] && [ -n "${FAKE_TERM_STATUS:-}" ]; then echo "{\"address\":\"$3\",\"labels\":{},\"state\":\"live\",\"status\":$FAKE_TERM_STATUS,\"turn\":0}"
+    elif [ "${3:-}" != t1 ]; then echo "{\"address\":\"$3\",\"labels\":{},\"state\":\"live\",\"status\":null,\"turn\":0}"
     elif [ -n "${FAKE_NO_LABELS:-}" ]; then echo '{"address":"t1","labels":{},"state":"live","status":null,"turn":0}'
-    else echo '{"address":"t1","labels":{"herdr.space":"s1","herdr.tab":"tab1","where":"sp / tb"},"state":"live","status":{"app":"claude-code","state":"working"},"turn":3}'; fi ;;
+    else echo '{"address":"t1","pid":'"${FAKE_SELF_PID:-0}"',"labels":{"herdr.space":"s1","herdr.tab":"tab1","where":"sp / tb"},"state":"live","status":{"app":"claude-code","state":"working"},"turn":3}'; fi ;;
   run)
     [ -z "${FAKE_RUN_FAIL:-}" ] || fail spawn_failed
     [ "$name" != "${FAKE_TAKEN_NAME:-}" ] || fail name_taken
     if awk -F'\t' -v n="$name" '$1 == n { f = 1 } END { exit !f }' "$d/agents" 2>/dev/null; then fail name_taken; fi   # 실제 hc 처럼 살아 있는 터미널 이름은 유일하다
+    case "$name" in close-*) echo '{"address":"t99","state":"live","turn":0}'; exit 0 ;; esac   # 닫기 감시 터미널
     barrier run
     addr=t7   # 장벽을 쓰는(동시 호출) 시험에서는 호출마다 다른 주소를 돌려준다
     if [ -n "${FAKE_BARRIER:-}" ]; then k=1; while ! mkdir "$d/term.$k" 2>/dev/null; do k=$((k + 1)); done; addr="t$((6 + k))"; fi
@@ -68,6 +70,7 @@ case "${1:-}" in
     echo '{"status":null,"turn":0}' ;;
   label) barrier label; touch "$d/renamed"; echo '{}' ;;
   kill) echo '{"state":"finished"}' ;;
+  ls) echo '{"terminals":[]}' ;;
   rm) echo "{\"removed\":\"$2\"}" ;;
   *) echo "fake hc: 모르는 호출 $*" >&2; exit 64 ;;
 esac
@@ -118,7 +121,7 @@ mkcase() {  # mkcase <auto|plain>: 사례 폴더·인계 문서·(auto 면) stat
   extra=(); no_hc_env=; hc_path="$fakebin/hc"; bg_pids=
 }
 rot() {  # rot <rotate.sh 인자...>: 격리된 환경에서 돌린다. 결과: $out(stdout) $err(stderr) $rc
-  local e=("PATH=$fakebin:$PATH" "HOME=$tmp/home" "ROTATE_HC_BIN=$hc_path" "FAKE_DIR=$fdir" "FAKE_HANDOFF=$handoff" "FAKE_STATE=$state")
+  local e=("PATH=$fakebin:$PATH" "HOME=$tmp/home" "ROTATE_HC_BIN=$hc_path" "FAKE_DIR=$fdir" "FAKE_HANDOFF=$handoff" "FAKE_STATE=$state" "FAKE_SELF_PID=$$")
   [ -n "$no_hc_env" ] || e+=("HC_TERMINAL_ID=t1")
   rc=0
   out=$(cd "$work" && env -i "${e[@]}" ${extra[@]+"${extra[@]}"} "${BASH:-bash}" "$rotate" "$@" 2>"${errfile:-$fdir/stderr}") || rc=$?
@@ -478,11 +481,34 @@ t_input_errors() {  # 입력 오류 = exit 2, hc 호출 없음
   eq "$rc" 2 "모르는 옵션 exit" || return 1
   untouched || return 1
 }
+t_close_reserved() {  # 교체에 성공하면 닫기를 예약하고, 새 세션 프롬프트에는 닫기를 부탁하지 않는다
+  mkcase plain
+  rot demo "$handoff"
+  eq "$rc" 0 "exit(stderr: $err)" || return 1
+  has "$(calls | grep '^run .*--name close-')" "--no-parent --no-notify --rm --name close-t1-t7 " "감시 터미널 인자" || return 1
+  has "$(calls | grep '^run .*--name close-')" "--watch t1 t7 3" "감시 인자" || return 1
+  order '^send .* t7 ' '^run .*--name close-t1-t7' || return 1
+  lacks "$(calls | grep '^send')" "이전 세션 터미널" "전송한 프롬프트" || return 1
+  has "$out" "이 터미널(t1)은 자동으로 닫힌다" stdout || return 1
+}
+t_close_unverified() {  # HC_TERMINAL_ID 가 내 조상이 아니면(Codex 배경 서버) 닫기를 예약하지 않고 알린다
+  mkcase plain; extra=(FAKE_SELF_PID=1)
+  rot demo "$handoff"
+  eq "$rc" 0 "exit(stderr: $err)" || return 1
+  eq "$(count '^run .*--name close-')" 0 "감시 터미널 수" || return 1
+  has "$out" "닫기를 예약하지 못했다" stdout || return 1
+}
+t_close_not_on_fail() {  # 전송에 실패하면 옛 세션을 닫지 않는다
+  mkcase plain; extra=(FAKE_PROMPT_FAIL=1)
+  rot demo "$handoff"
+  eq "$(count '^run .*--name close-')" 0 "감시 터미널 수" || return 1
+}
 t_outside_herdr() {  # Herdr 밖(HC_TERMINAL_ID 없음)에서 --print-prompt 없이 부르면 exit 3
   mkcase plain; no_hc_env=1
   rot demo "$handoff"
   eq "$rc" 3 "exit" || return 1
-  untouched || return 1
+  eq "$(count '^run')" 0 "run 호출 수" || return 1
+  [ ! -e "$work/docs/relay/demo/archive" ] || { why="archive 가 생김"; return 1; }
 }
 
 # ── 공통 버그 수정
@@ -513,6 +539,6 @@ run() { why=; if "t_$1"; then pass=$((pass + 1)); echo "PASS $1"; else fail=$((f
 for t in print_claude print_codex print_plain print_position print_missing auto_detect \
          serial_auto serial_plain serial_locked serial_race_values serial_bytes claim_concurrent serial_line_gone codex_wait labels \
          start_fail not_ready prompt_fail_auto prompt_fail_twice prompt_fail_plain state_write_fail esc_fail input_errors outside_herdr \
-         name_taken hc_bin wait_message send_message run_stderr not_ready_reason; do run "$t"; done
+         name_taken hc_bin wait_message send_message run_stderr not_ready_reason close_reserved close_unverified close_not_on_fail; do run "$t"; done
 echo "시험 $((pass + fail))개 · 실패 ${fail}개"
 [ "$fail" -eq 0 ]

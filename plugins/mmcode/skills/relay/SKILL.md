@@ -40,7 +40,7 @@ description: 큰 작업을 "단위 표"로 쪼개 브리프→일꾼→독립 �
 
 1. 인계 문서 **재개 블록·상태표·이월·확인된 실패만** 읽는다. 이전 로그·증거 REPORT 재독 금지(필요한 설계·소스만 좁게).
 2. 먼저 `bash "$S/scripts/phase.sh" show <HANDOFF.md>`로 상태표를 기록에 맞추고 단위별 단계와 열린 결정·지시를 읽는다(다른 곳에서 보낸 답과 `direct resume`은 이때 상태표에 반영된다). 열린 지시는 이전 세션에서 넘어온 것도 그대로 따른다. 열린 `stop-after`·`interrupt`가 있으면 단위를 시작하지 않고, 멈춘 지점과 푸는 명령(`phase.sh direct <HANDOFF.md> resume`)을 사용자에게 알린다. 이어서 첫 응답에 상태표를 표로 낸다: `bash "$S/scripts/status.sh" <HANDOFF.md>` 출력(현재 단위·완료/남은 단위·진행률·최근 단위 소요·남은 시간 범위).
-3. 프롬프트에 이전 세션 터미널 주소가 있으면 `hc get <주소>` 로 그 터미널이 `idle`·`done` 인지 확인 후 `hc kill <주소>` 뒤 `hc rm <주소>`. `working` 이면 닫지 않고 단위 끝에 재확인. 한 번에 하나만.
+3. 이전 세션 터미널은 `rotate.sh`·`handoff.sh`가 예약한 감시 터미널이 닫는다. 새 세션은 닫지 않는다. 예외로 프롬프트에 이전 세션 터미널 주소가 있으면(`--print-prompt`로 사람이 시작한 세션) `hc get <주소>` 로 그 터미널이 `idle`·`done` 인지 확인 후 `hc kill <주소>` 뒤 `hc rm <주소>`. `working` 이면 닫지 않고 단위 끝에 재확인. 한 번에 하나만.
 4. 첫 작업 착수. 세션 연번은 인계 문서 줄을 읽고 +1 해 갱신.
 
 재개 블록에 `모드: auto`가 있으면 `goal/state.json`도 읽고 3·4단계 대신 `## auto`의 전이표를 적용한다. 이때 4단계 연번은 `rotated_serial`이 있으면 읽기만 하고 없으면 +1 한다. 다른 모드는 위 그대로다.
@@ -72,7 +72,7 @@ description: 큰 작업을 "단위 표"로 쪼개 브리프→일꾼→독립 �
 bash "$S/scripts/rotate.sh" <prefix> <HANDOFF.md> [PLAN.md]
 ```
 Codex는 다음 계획자도 Astra high로 띄운다. 설계·고위험 작업이면 `ROTATE_EFFORT=xhigh`를 붙인다.
-HC_TERMINAL_ID 필요. 스크립트가 인계 문서 스냅샷(`archive/HANDOFF.#N.md`, docs 가 gitignore 라 이력이 없기 때문) → `hc run --bg --no-parent --name <prefix>-N`(내 탭 라벨을 붙여 같은 탭에 보이게) → `hc wait` 로 준비 확인 → 표시 라벨 `relay=<prefix> (#N)` → 재개 프롬프트(인계 경로·이전 터미널 주소 포함) 를 `hc send --wait` 로 전송 → 전송 성공 후 세션 연번 갱신까지 한다. 현재 세션은 "교체 완료, 이 세션 종료" 한 줄만 남기고 멈춘다(자기 터미널은 닫지 않는다 — 마지막 보고가 사라짐).
+Herdr에서 실행한다. 스크립트가 인계 문서 스냅샷(`archive/HANDOFF.#N.md`, docs 가 gitignore 라 이력이 없기 때문) → `hc run --bg --no-parent --name <prefix>-N`(내 탭 라벨을 붙여 같은 탭에 보이게) → `hc wait` 로 준비 확인 → 표시 라벨 `relay=<prefix> (#N)` → 재개 프롬프트(인계 경로 포함) 를 `hc send --wait` 로 전송 → 전송 성공 후 세션 연번 갱신 → 이 세션 터미널의 닫기 예약(`handoff.sh --reserve`)까지 한다. 현재 세션은 "교체 완료, 이 세션 종료" 한 줄만 남기고 바로 턴을 끝낸다. 턴이 끝나면 감시 터미널이 이 세션의 패널만 닫는다(직접 닫지 않는다). 출력에 "닫기를 예약하지 못했다"가 있으면 사용자에게 이 패널만 닫아 달라고 알린다. 새 세션이 같은 탭에 있어 탭을 닫으면 새 세션도 끝난다. relay 계획이 없는 일반 인계는 `scripts/handoff.sh`를 쓴다(`--name`·`--kind claude|codex`·`--folder`·`--task`).
 Herdr 밖이면 스크립트가 거부한다 → 인계 문서만 갱신하고 사용자에게 새 세션 시작을 안내한다. 다른 오케스트레이터는 쓰지 않는다.
 
 ## auto — 완료 조건까지 무인 반복
@@ -96,7 +96,7 @@ init(auto) → 반복 엔진 등록(1회) → [반복] → 완료 보고와 자�
 2. **반복 엔진**: Claude는 `/loop`(프롬프트 `relay auto 다음 반복 <HANDOFF.md 경로>`)를 init 직후와 resume 첫 턴에 한 번만 등록하고, 완료·중단·교체 성공 때 `stop`한다. Codex는 `/loop`가 없어 한 턴 안에서 반복 본문을 순서대로 돈다. 이후 단계의 `/loop` 등록과 중지는 Claude만 한다. 반복 본문은 `resume`을 포함하지 않는다.
 3. **경계 점검(앞)**: 최대 시간·최대 반복을 본다(수치는 `eval-goal.sh status-json`, 기준은 R14). 걸리면 9단계로 간다.
 4. **unit 1~6단계(워크트리 브랜치 판)**: 단위 시작 검사 → 워크트리 브랜치 `relay/<plan>/<unit>` 생성 → 일꾼(터미널은 단위마다 새로. 패널 수·숨긴 터미널 감시는 `references/terminals.md`) → 계획자 확인·독립 검수 → 워크트리에서 커밋 → 공유 브랜치에 `--ff-only` 머지 → 정리. 공유 트리에는 이 세션만 쓴다. 명령·순서·복구 분기는 R14, 기계 부분은 `eval-goal.sh unit <HANDOFF.md> <단위>`의 `start`·`checkwt`·`commit -m <메시지>`·`merge`·`cleanup`·`recover`·`discard`다. 독립 검수 통과는 세션이 `eval-goal.sh state <HANDOFF.md> set units.<단위>.stage reviewed`로 적는다. 단계 기록은 수동 모드와 같은 `phase.sh`다(unit 6단계). `unit … start`가 단위를 `build`로 옮긴다. 세션은 확인 뒤 `move <단위> verify`·`check`·`move <단위> review`를, 독립 검수 뒤 `check <단위> review`를 적는다. `unit … commit`은 `phase.sh ready <단위>`가 통과해야 커밋한다(증거가 빠지면 거부한다). `unit … merge`가 커밋 기록과 `done`을 적는다. 상태표의 상태·종료 시각·커밋 칸은 `phase.sh`만 쓴다.
-5. **이전 터미널 정리**: 교체로 넘어온 세션이면 unit 6단계 뒤에 이전 세션 터미널이 `idle`일 때 닫는다(resume 3단계와 같은 규칙).
+5. **이전 터미널 정리**: 교체로 넘어온 세션이면 이전 세션 터미널은 감시 터미널이 이미 닫았다. 프롬프트에 주소가 있을 때만 unit 6단계 뒤에 `idle`인지 보고 닫는다(resume 3단계와 같은 규칙).
 6. **조건 평가**: `eval-goal.sh run`이 `cmd:`를 순서대로 돌린다(공유 트리, 반복마다 1회). 완료 판정·`judge-fail`·재사용은 R13 ⑤~⑧.
 7. **보정 단위**: 단위가 전부 `완료`인데 `cmd:`가 실패하면 원인을 확인하고 `eval-goal.sh fix add`로 보정 단위를 더한다(조건·이름·상한·중단 값은 R14 ⑪). 이어서 9·11단계를 거쳐 다음 반복으로 간다.
 8. **통합 검수**: Codex에서는 새 `integration` 세션을 쓴다. 조건 평가가 완료 판정일 때 단위 간 정합·중복·빠진 연결만 본다(`goal/INTEGRATION_REVIEW.md`). `필수 수정`이 없으면 `/loop`를 `stop`하고 완료 보고로 간다. `필수 수정`이 있으면 7단계로 보정하고, 조건을 다시 통과하고 바뀐 부분의 재검수에 `필수 수정`이 없어야 완료다(회차 상한 2).
