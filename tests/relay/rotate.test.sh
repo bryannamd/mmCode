@@ -152,7 +152,7 @@ order() {  # order <패턴...>: 호출 로그에서 패턴들이 이 순서로 �
 
 # ── --print-prompt
 t_print_claude() {
-  mkcase auto; extra=(ROTATE_KIND=claude)
+  mkcase auto; extra=(ROTATE_KIND=claude CODEX_THREAD_ID=fixture)
   local before; before=$(cksum < "$handoff"; cksum < "$state")
   rot --print-prompt demo "$handoff" docs/relay/demo/PLAN.md
   eq "$rc" 0 "exit(stderr: $err)" || return 1
@@ -308,17 +308,18 @@ t_serial_bytes() {  # 연번 갱신은 연번 숫자 말고는 한 바이트도 
   cmp -s "$handoff" "$work/want.md" || { why="연번 숫자 말고 다른 바이트가 바뀜"; return 1; }
 }
 t_codex_wait() {  # 전송 대기: auto codex 는 전송 시작만(20초), 그 밖은 턴 종료까지(120초)
-  mkcase auto; extra=(ROTATE_KIND=codex)
+  mkcase auto; extra=(CODEX_THREAD_ID=fixture)
   rot demo "$handoff"
   eq "$rc" 0 "auto exit(stderr: $err)" || return 1
   has "$(calls | grep '^send')" "--wait --timeout 20 " "auto codex send 인자" || return 1
-  has "$(calls | grep '^run')" "-- codex --no-daemon" "run 명령" || return 1
+  has "$(calls | grep '^run')" "-- codex --no-daemon -m gpt-6.3-astra -c model_reasoning_effort=high -c service_tier=default" "Codex 계획자" || return 1
   has "$(calls | grep '^send')" "바로 반복 본문에 들어가라" "전송한 프롬프트" || return 1
   mkcase auto; extra=(ROTATE_KIND=codex FAKE_SEND_TIMEOUT=1)
   rot demo "$handoff"
   eq "$rc" 0 "auto codex 턴 대기 초과 exit(stderr: $err)" || return 1
-  mkcase plain; extra=(ROTATE_KIND=codex)
+  mkcase plain; extra=(ROTATE_KIND=codex ROTATE_EFFORT=xhigh)
   rot demo "$handoff"
+  has "$(calls | grep '^run')" "model_reasoning_effort=xhigh" "계획자 effort 지정" || return 1
   eq "$rc" 0 "plain exit(stderr: $err)" || return 1
   has "$(calls | grep '^send')" "--wait --timeout 120 " "일반 모드 codex send 인자" || return 1
   mkcase auto; extra=(FAKE_SEND_TIMEOUT=1)

@@ -15,12 +15,15 @@
 set -euo pipefail
 command -v python3 >/dev/null 2>&1 || { echo "python3 이 없다" >&2; exit 2; }
 command -v git >/dev/null 2>&1 || { echo "git 이 없다" >&2; exit 2; }
-exec python3 -I - "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)" "$@" <<'PY'
+scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+source "$scripts/runtime.sh"
+kind=$(relay_kind)
+exec python3 -I - "$scripts" "$kind" "$@" <<'PY'
 import contextlib, fcntl, fnmatch, json, os, re, shlex, shutil, subprocess, sys, tempfile, time, traceback
 from datetime import datetime, timezone
 
 USAGE = '''사용: eval-goal.sh <하위 명령> <HANDOFF.md> [인자...]
-  check                                   완료 조건·경계·저장소·pathspec·자동 승인 검사(auto 는 폴더 신뢰·Bash 전체 허용도)
+  check                                   완료 조건·경계·저장소·pathspec·자동 승인 검사(Claude auto는 폴더 신뢰·Bash 전체 허용도)
   init                                    check 통과 뒤 goal/state.json 생성
   run                                     조건 명령 평가(반복 +1)
   treekey <slug>                          작업 트리 키(기본 저장소는 계획 문서 제외)
@@ -38,6 +41,7 @@ STOPS = {'rotate', 'done', 'limit:iterations', 'limit:duration', 'expired', 'jud
 COLUMNS = ['단위', '내용', '파일', '선행', '모델', '병렬', '검수', 'pathspec', '가중치', '상태', '종료 시각', '커밋']
 OPTCOLS = ['등급', '화면']  # phase.sh 가 읽는 선택 열(순서 무관)
 PHASE = os.path.join(sys.argv.pop(1), 'phase.sh')  # bash 줄이 넘긴 스크립트 폴더
+KIND = sys.argv.pop(1)
 # 권위 관문 파일(DESIGN 5절): 무인 중에는 커밋하지 않는다
 GATE = re.compile(r'(^|/)(\.claude/settings[^/]*$|\.env[^/]*$|\.git(/|$))')
 META, GLOB = set(';|&`$()<>'), set('*?[')
@@ -1045,13 +1049,12 @@ def bash_allowed(p):
 
 
 def prereqs(repos, say):
-    # auto 사전 조건(저장소마다): 폴더 신뢰(새 세션이 신뢰 확인 창에서 멈추지 않게)·Bash 전체 허용(무인 중 승인 창에서 멈추지 않게)
-    codex = os.environ.get('ROTATE_KIND') == 'codex'
-    dirs, cfg, err = (set(), None, None) if codex else trusted_dirs()
+    if KIND == 'codex':
+        print('INFO codex: Claude 폴더 신뢰·Bash 허용 검사 제외. Codex 권한과 승인 정책을 따른다.')
+        return
+    dirs, cfg, err = trusted_dirs()
     for s, p in repos.items():
-        if codex:
-            say(True, f'폴더 신뢰 {s} — ROTATE_KIND=codex 라 건너뛴다')
-        elif err:
+        if err:
             say(False, f'폴더 신뢰 {s}={p} — 설정 파일 {cfg} 를 읽지 못했다({err}). {trust_hint(p)}')
         else:
             ok = is_trusted(p, dirs)
@@ -1961,6 +1964,8 @@ DRIVING = {'init', 'run', 'clean', 'unit', 'fix', 'redeleg', 'prep', 'unprep'}  
 try:
     if len(sys.argv) < 3 or sys.argv[1] not in CMDS:
         raise Usage(USAGE)
+    if KIND == 'codex' and sys.argv[1] in ('prep', 'unprep'):
+        raise Usage('Claude 전용 명령이다. Codex에서는 Claude 권한을 변경하지 않는다.')
     c = Ctx(sys.argv[2])
     if sys.argv[1] in DRIVING:
         with c.driving():

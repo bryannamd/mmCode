@@ -3,7 +3,7 @@
 # 사용: rotate.sh [--print-prompt] <prefix> <HANDOFF.md> [PLAN.md]   (HC_TERMINAL_ID 필요. --print-prompt 는 불필요)
 # --print-prompt: 아무것도 바꾸지 않고 재개 프롬프트만 stdout 에 출력한다(Herdr 밖에서도 된다).
 # 새 세션의 effort 는 환경변수로 정한다: ROTATE_EFFORT=low|medium|high|xhigh|max (없으면 사용자 기본값)
-# 새 세션의 에이전트 종류: ROTATE_KIND=claude|codex (없으면 claude). effort 옵션은 claude 에만 넘긴다. codex 는 --no-daemon 으로 띄운다.
+# 새 세션의 에이전트 종류: ROTATE_KIND=claude|codex (생략하면 runtime.sh로 감지). Codex 계획자는 기본 high.
 # hc 실행 파일: ROTATE_HC_BIN (없으면 hc). 시험에서 가짜 hc 로 바꿀 때 쓴다.
 # 새 터미널은 --no-parent 로 띄운다. 부모가 있으면 이 세션이 끝날 때 새 세션도 같이 끝난다.
 # 내 터미널의 herdr.space·herdr.tab 라벨을 그대로 붙여 같은 탭의 새 패널로 보이게 한다. 라벨이 없으면 화면에 안 보이는 터미널로 띄운다.
@@ -36,10 +36,14 @@ hc_bin=${ROTATE_HC_BIN:-hc}
 [ "$print_only" = 1 ] || command -v python3 >/dev/null || { echo "python3 필요" >&2; exit 2; }
 effort=${ROTATE_EFFORT:-}
 case "$effort" in ''|low|medium|high|xhigh|max) ;; *) echo "ROTATE_EFFORT 값이 잘못됐다: $effort" >&2; exit 2 ;; esac
-kind=${ROTATE_KIND:-claude}
-case "$kind" in claude|codex) ;; *) echo "ROTATE_KIND 값이 잘못됐다: $kind" >&2; exit 2 ;; esac
-# 새 터미널에서 실행할 명령. codex 는 --no-daemon 이 없으면 명령이 hc 밖에서 실행된다.
-if [ "$kind" = codex ]; then agent_cmd=(codex --no-daemon); else agent_cmd=(claude); [ -z "$effort" ] || agent_cmd+=(--effort "$effort"); fi
+source "$(dirname "${BASH_SOURCE[0]}")/runtime.sh"
+kind=$(relay_kind)
+if [ "$kind" = codex ]; then
+  codex_command planner "$effort"
+else
+  agent_cmd=(claude)
+  [ -z "$effort" ] || agent_cmd+=(--effort "$effort")
+fi
 cur=$(grep -E -m1 "세션 연번:\s*$prefix \(#[0-9]+\)" "$handoff" | sed -E 's/.*\(#([0-9]+)\).*/\1/' || true)
 [ -n "$cur" ] || { echo "인계 문서에 '세션 연번: $prefix (#N)' 줄이 없다" >&2; exit 2; }
 next=$((cur + 1))
@@ -222,7 +226,7 @@ case "$r_reason:$r_status" in
     g_field() { printf '%s' "$g" | jq -r ".status.$1 // empty" 2>/dev/null | tr '\n' ' ' | sed 's/ $//' || true; }
     g_state=$(g_field state); g_kind=$(g_field kind); g_msg=$(g_field msg)
     echo "새 세션이 준비되지 않았다($term $name): reason=${r_reason:-없음} status=${r_status:-없음} (hc get: status=${g_state:-없음} kind=${g_kind:-없음} msg=${g_msg:-없음}). 터미널을 정리했다." >&2
-    case "$g_msg" in *[Tt]rust*) echo "폴더 신뢰 확인 창에서 멈췄다. 그 폴더($PWD)에서 claude를 한 번 열어 신뢰를 승인한 뒤 다시 시도한다." >&2 ;; esac
+    case "$g_msg" in *[Tt]rust*) echo "폴더 신뢰 확인 창에서 멈췄다. 그 폴더($PWD)에서 ${kind}를 한 번 열어 신뢰를 승인한 뒤 다시 시도한다." >&2 ;; esac
     "$hc_bin" kill "$term" >/dev/null 2>&1 || true
     "$hc_bin" rm "$term" >/dev/null 2>&1 || true
     exit 1 ;;

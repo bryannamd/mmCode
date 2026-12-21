@@ -200,11 +200,24 @@ Claude Code에서는 `/probe`, Codex에서는 `$mmcode:probe`를 입력합니다
 
 달라지는 점은 이렇습니다.
 
-- **계획자와 일꾼.** Claude 본인이 계획자가 되어 일을 나누고, 구현은 일꾼(하위 에이전트)에게 맡깁니다. 간단한 일은 계획자가 직접 합니다.
+- **계획자와 일꾼.** 현재 Claude 또는 Codex 세션이 계획자가 되어 일을 나누고, 구현은 일꾼(하위 에이전트)에게 맡깁니다. 간단한 일은 계획자가 직접 합니다.
 - **작업 계획 화면.** 작업 이해 화면에 `역할` 구역(누가 무엇을 맡는지, 어떤 등급의 모델을 쓰는지)과 `검증` 구역(시험 몇 건, 교차 검토 여부)이 더해집니다.
 - **시험을 먼저 정합니다.** 요구사항마다 시험을 1개 이상 두고, 실제로 들어올 수 있고 틀리면 피해가 있는 경계값만 고릅니다. 버그 수정은 고치기 전에 시험이 실패하는지부터 봅니다.
-- **교차 검토.** 데이터 구조나 인증처럼 되돌리기 어려운 변경이면 다른 AI(codex·agy)에게 한 번 더 검토를 맡깁니다. 검토는 기본 2회차까지입니다. 그 뒤에도 지적이 남으면 반영할지, 기록만 할지, 멈출지 사용자에게 묻습니다.
+- **독립 검수.** Claude는 다른 AI를 우선합니다. Codex는 구현자의 대화를 넘기지 않고 새 Codex 세션에서 검수합니다. 다른 AI가 필수인 검토를 같은 모델의 검수로 대체하지 않습니다. 검토는 기본 2회차까지입니다. 그 뒤에도 지적이 남으면 반영할지, 기록만 할지, 멈출지 사용자에게 묻습니다.
 - **일꾼의 보고를 그대로 믿지 않습니다.** diff와 시험 결과로 확인한 뒤에만 승인합니다.
+
+#### 실행 환경별 모델 선택
+
+Claude Code는 기존 Opus·Fable 계획자와 Sonnet·Haiku 일꾼을 유지합니다. Codex는 `$mmcode:plan`과 `$mmcode:relay`에서 다음 기준을 씁니다.
+
+| 작업 | Codex 기본값 |
+|---|---|
+| 계획·복잡한 구현·독립 검수 | GPT-6.3 Astra High |
+| 설계·고위험 검수·통합 검수 | GPT-6.3 Astra Xhigh |
+| 일반 구현·시험 작성 | GPT-6.3 Astra Medium |
+| 기계적 반복 | GPT-6.2 Sol Low |
+
+현재 세션의 모델과 전역 설정은 그대로 둡니다. 새 Codex 터미널에는 역할별 모델과 추론 수준을 전달합니다. Xhigh로도 풀리지 않는 문제에만 Max를 씁니다.
 
 ### 5단계. 세션 하나로 끝나지 않는 긴 작업 — `/relay`
 
@@ -217,11 +230,19 @@ Claude Code에서는 `/probe`, Codex에서는 `$mmcode:probe`를 입력합니다
 
 자리를 비우는 동안 혼자 돌게 하는 `auto` 모드도 있습니다. 완료 조건을 명령(예: 테스트 명령)으로 줄 수 있을 때만 씁니다.
 
-- 시작: `/go <작업>. 끝까지 자동으로`라고 말합니다. 계획 초안을 쓰고 정할 것을 한 번에 묻습니다. "전부 추천대로"라고 답하면 끝날 때까지 묻지 않습니다.
+- 시작: `/go <작업>. 끝까지 자동으로`라고 말합니다. 계획 초안을 쓰고 정할 것을 한 번에 묻습니다. 승인한 범위 안에서 자동으로 진행합니다.
+- Codex는 한 턴에서 반복하고 세션 교체 시 Codex로 이어갑니다. 샌드박스와 승인 정책을 그대로 따릅니다. 다른 AI 두 종류의 판단이 필요한 결정은 보류하고 독립된 다음 단위로 넘어갑니다.
+- `bash plugins/mmcode/skills/relay/scripts/runtime.sh`로 감지 결과를 봅니다. `ROTATE_KIND=claude` 또는 `ROTATE_KIND=codex`를 지정하면 해당 값이 우선합니다.
+
+Claude Code에서만 다음 준비가 필요합니다.
+
 - 처음 쓰는 폴더라면 **먼저 그 폴더에서 `claude`를 한 번 열고 "Yes, I trust this folder"를 고릅니다.** 이 승인이 없으면 auto가 시작하지 않습니다. 세션을 넘길 때 새 세션이 확인 창에서 멈추기 때문입니다.
 - 무인 실행 중 승인 창에서 멈추지 않도록, 시작 질문에서 **이 프로젝트에만 Bash 전체 허용**을 넣을지 묻습니다. 승인하면 `.claude/settings.local.json`에 넣고, 끝나면 넣은 것만 자동으로 뺍니다. 원래 있던 설정은 건드리지 않습니다.
 - 전역 설정에 `rm -r`·`rm -f`를 묻는 규칙이 있으면 Bash 전체 허용으로도 승인 창이 뜹니다. 임시 폴더 정리 때문에 멈추지 않게 하려면 `scripts/hooks/rm-temp-allow.py`를 `~/.claude/hooks/`에 복사하고, `~/.claude/settings.json`의 `hooks.PermissionRequest`와 `hooks.PreToolUse` 두 곳에 `Bash` matcher로 `/usr/bin/python3 ~/.claude/hooks/rm-temp-allow.py`를 등록합니다. 이 훅은 auto 모드에서 두 가지를 합니다. 첫째, `/tmp`, 이 세션의 scratchpad, macOS 임시 폴더(`/var/folders/…/T/`) 안만 지우는 `rm`을 묻지 않고 허용합니다. 둘째, 형식이 틀린 `rm`(상대 경로·변수·따옴표·`..`·다른 명령과 섞임)은 승인 창을 띄우지 않고 거절하고, 에이전트에게 올바른 형식을 알려 다시 부르게 합니다. 형식은 맞지만 임시 폴더 밖을 지우는 `rm`은 평소대로 묻습니다. 모드와 관계없이 하는 일도 하나 있습니다. `rtk proxy`·`rtk bypass`로 감싼 `rm -r`·`rm -f`와 git 변경 명령(`push`·`rebase`·`stash`·`restore`·`reset --hard`·`clean`·`checkout --`·`branch -D`)은 거절하고, 감싸지 않은 형태로 다시 부르게 합니다. 감싼 명령은 전역 확인·차단 규칙에 걸리지 않기 때문입니다. 읽기 명령을 감싼 것은 그대로 실행됩니다. 허용·거절한 명령은 `~/.claude/logs/rm-temp-allow.log`에 남습니다.
 - 일꾼을 많이 띄우는 긴 세션에서 끝난 일꾼이 작업 목록에 idle로 쌓여 `/restart`가 막히면 `scripts/hooks/agent-name-guard.py`를 `~/.claude/hooks/`에 복사하고, `~/.claude/settings.json`의 `hooks.PreToolUse`에 `Agent` matcher로 `/usr/bin/python3 ~/.claude/hooks/agent-name-guard.py`를 등록합니다. agent teams가 켜진 세션(`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`)에서는 `name`을 붙인 Agent 호출이 팀원(teammate)으로 떠서, 일을 마쳐도 끝나지 않고 남기 때문입니다. 이 훅은 이름 붙인 호출을 거절하고, 이름 없이 다시 부르는 법을 에이전트에게 알립니다. 이름 없는 일꾼은 결과를 돌려주고 끝나며, 이어서 지시할 때는 `agentId`로 메시지를 보냅니다. fork와 `isolation` 지정, agent teams가 꺼진 세션은 거절하지 않습니다. 끝난 뒤에도 남겨 둘 팀원이 필요하면 `description`을 `[team]`으로 시작합니다. 이미 쌓인 것은 `/tasks`에서 하나씩 멈춥니다.
+
+두 환경에 공통으로 적용하는 규칙입니다.
+
 - 시간 상한은 실제로 일한 시간만 셉니다. 멈춰서 사람을 기다린 시간은 빠집니다.
 - 끝나면 완료 보고에 `close 불필요` 또는 `close 필요`가 적혀 있습니다. `close 필요`일 때만 "close 해줘"라고 말합니다.
 

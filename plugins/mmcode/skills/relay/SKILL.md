@@ -5,7 +5,7 @@ description: 큰 작업을 "단위 표"로 쪼개 브리프→일꾼→독립 �
 
 # relay — 단위 실행 + 세션 인계 반복
 
-CLAUDE.md 의 Advisor/Worker·세션 핸드오프·Git 안전·다중 세션 규칙을 **그대로 전제**한다(여기서 다시 쓰지 않음).
+실행 환경의 CLAUDE.md 또는 AGENTS.md에 있는 Advisor/Worker·세션 핸드오프·Git 안전·다중 세션 규칙을 **그대로 전제**한다(여기서 다시 쓰지 않음).
 이 스킬은 그 위에 얹는 **절차·문서 형식·스크립트**다. 상세 규칙은 `references/rules.md`, 종료 체크리스트는 `references/closing.md`. 수치·형식 규칙의 층 구분은 plan 0절.
 
 `S`는 이 스킬 폴더다(Claude는 호출 시 "Base directory for this skill"로, Codex는 스킬 목록의 파일 경로로 안다). 프로젝트 산출물은 `docs/relay/<plan>/` 아래(관례가 있으면 그 관례 우선).
@@ -20,6 +20,14 @@ CLAUDE.md 의 Advisor/Worker·세션 핸드오프·Git 안전·다중 세션 규
 | 세션 바꿔서 이어 가라 | `rotate` |
 | 완료 조건 명령이 참이 될 때까지 무인 반복 | `auto` |
 | 계획 끝·중단 | `close` |
+
+## 실행 환경
+
+계획자와 일꾼·검수자 모델은 `plan` 3절을 따른다. init과 resume에서 `bash "$S/scripts/runtime.sh"`로 실행 주체를 확인한다. `ROTATE_KIND`를 명시하면 그 값이 우선한다. 환경을 감지하지 못하면 Claude가 기본이다. 감지 결과가 현재 실행 주체와 다르면 `eval-goal.sh`와 `rotate.sh` 호출마다 실제 종류를 지정한다.
+
+- Claude는 기존 페어·검수·교체 규칙을 따른다.
+- Codex는 새 Codex 세션에 구현과 독립 검수를 맡긴다. 자동으로 Claude나 agy를 부르지 않는다. R15에서 다른 AI 두 종류가 필요한 결정은 사용자에게 넘긴다. 고위험 단위의 교차 검토는 plan 5절을 따른다. 필수 검토가 빠지면 `cross-review` 통과를 기록하지 않는다. 명시적 페어 요청과 전역 지시를 우선한다.
+- 단위 표의 모델과 검수 칸에 각각 모델과 effort를 적는다. 재개할 때 실행 주체가 바뀌면 남은 단위의 배정만 다시 정한다. 완료 기록과 승인 범위는 유지한다.
 
 ## init — 계획·인계 문서 생성
 
@@ -56,14 +64,14 @@ CLAUDE.md 의 Advisor/Worker·세션 핸드오프·Git 안전·다중 세션 규
    - 결정: 사람의 답이 필요하면 `ask <단위|-> --question <질문> [--recommend <추천>] [--impact <영향>] [--option <선택지>]…`로 묻는다. 그 단위는 `decision`으로 멈춘다. 답은 `answer <ID> --answer <답> [--by user|planner|cross-review] [--undo <되돌리는 방법>]`로 적고, 적으면 멈춤이 풀린다. 결정 대기열은 `<프로젝트>/.mmcode/DECISIONS.md`에 생성된다(손으로 고치지 않는다).
    - 지시: 사용자나 모니터가 `direct <message|stop-after|interrupt|reorder|resume> [--text <글>] [--terminal <주소>]`로 보낸다. 계획자는 단위 경계마다 `show`로 열린 지시를 읽고, 따랐으면 `applied <ID>`, 따르지 않았으면 `rejected <ID> --reason <이유>`를 적는다(`stop-after`·`interrupt`는 거부할 수 없다). 열린 `stop-after`가 있으면 다음 단위의 `move … build`가 거부된다. 열린 `interrupt`는 `gate`(도구 호출 전 훅용, 종료 코드 2)가 도구 호출을 막는다. 둘 다 사용자의 `direct resume`으로 풀린다. 계획자는 `direct resume`을 스스로 실행하지 않는다.
    - relay가 아닌 세션과 codex·agy는 `<HANDOFF.md>` 자리에 프로젝트 폴더를 넣어 `ask`·`answer`·`direct`·`applied`·`rejected`·`gate`·`show`만 쓴다.
-7. **교체 판단**: R7(opus 단위 뒤 또는 이 세션에서 2단위를 마친 뒤에만 `rotate`).
+7. **교체 판단**: R7 기준에 따라 `rotate`한다.
 
 ## rotate — 세션 교체 (Herdr 전용)
 
 ```bash
 bash "$S/scripts/rotate.sh" <prefix> <HANDOFF.md> [PLAN.md]
 ```
-Codex 세션에서 실행하면 `ROTATE_KIND=codex` 를 붙여 다음 세션도 codex 로 띄운다(기본 claude).
+Codex는 다음 계획자도 Astra high로 띄운다. 설계·고위험 작업이면 `ROTATE_EFFORT=xhigh`를 붙인다.
 HC_TERMINAL_ID 필요. 스크립트가 인계 문서 스냅샷(`archive/HANDOFF.#N.md`, docs 가 gitignore 라 이력이 없기 때문) → `hc run --bg --no-parent --name <prefix>-N`(내 탭 라벨을 붙여 같은 탭에 보이게) → `hc wait` 로 준비 확인 → 표시 라벨 `relay=<prefix> (#N)` → 재개 프롬프트(인계 경로·이전 터미널 주소 포함) 를 `hc send --wait` 로 전송 → 전송 성공 후 세션 연번 갱신까지 한다. 현재 세션은 "교체 완료, 이 세션 종료" 한 줄만 남기고 멈춘다(자기 터미널은 닫지 않는다 — 마지막 보고가 사라짐).
 Herdr 밖이면 스크립트가 거부한다 → 인계 문서만 갱신하고 사용자에게 새 세션 시작을 안내한다. 다른 오케스트레이터는 쓰지 않는다.
 
@@ -84,16 +92,16 @@ init(auto) → 반복 엔진 등록(1회) → [반복] → 완료 보고와 자�
 - 분기 3: 미완료 단위가 0개인 반복은 새 단위를 시작하지 않고 6단계부터 한다.
 
 0. **계획 자동(요청 한 줄로 시작할 때)**: 계획자가 계획 파일 초안을 쓰고 R15 ⓪의 사전 점검으로 결정을 찾는다. 검수자가 새 맥락에서 초안을 한 번 읽고 빠진 결정을 찾는다. 찾은 결정을 추천안과 함께 한 번에 묻고 답을 계획 파일의 `## 사전 결정`에 적는다. 그 뒤 1단계로 간다. 1단계의 사용자 확인이 유일한 승인이고, 완료 보고까지 사람을 기다리지 않는다.
-1. **init(auto)**: 기존 init에 더해 재개 블록에 `모드: auto`·`완료 조건:`·`경계:`를 적는다. 시작 조건과 검사는 R14 ①, 조건 문법은 R13 ①~③. `eval-goal.sh check` → 사용자 확인 1회(유일한 질문 지점) → `eval-goal.sh init`이 `goal/state.json`을 만든다. auto의 사전 조건은 저장소마다 폴더 신뢰와 Bash 전체 허용이다(R14 ①). `check`가 사전 조건으로 거부하면 같은 확인 1회 안에 "Bash 전체 허용을 이 프로젝트에 넣는다(끝나면 자동으로 뺀다)"를 함께 묻는다. 승인되면 `eval-goal.sh prep <HANDOFF.md>`를 실행한다. 하네스가 이 실행을 막으면 사용자에게 `! bash "$S/scripts/eval-goal.sh" prep <HANDOFF.md>`를 직접 실행해 달라고 안내한다. 폴더 신뢰가 없으면 `check`가 찍은 안내(새 터미널에서 `cd <경로> && claude`를 열고 신뢰를 고른 뒤 닫기)를 같은 질문에 넣는다. 폴더 신뢰는 사용자만 한다.
-2. **반복 엔진**: Claude는 `/loop`(프롬프트 `relay auto 다음 반복 <HANDOFF.md 경로>`)를 init 직후와 resume 첫 턴에 한 번만 등록하고, 완료·중단·교체 성공 때 `stop`한다. Codex는 `/loop`가 없어 한 턴 안에서 반복 본문을 순서대로 돈다. 본문은 Claude와 같고 `resume`을 포함하지 않는다.
+1. **init(auto)**: 기존 init에 더해 재개 블록에 `모드: auto`·`완료 조건:`·`경계:`를 적는다. 시작 조건과 검사는 R14 ①, 조건 문법은 R13 ①~③. `eval-goal.sh check` → 사용자 확인 1회(유일한 질문 지점) → `eval-goal.sh init`이 `goal/state.json`을 만든다. Codex는 기존 샌드박스와 승인 정책을 지킨다. 다음 폴더 신뢰와 Bash 전체 허용 절차는 Claude만 적용한다(R14 ①). `check`가 사전 조건으로 거부하면 같은 확인 1회 안에 "Bash 전체 허용을 이 프로젝트에 넣는다(끝나면 자동으로 뺀다)"를 함께 묻는다. 승인되면 `eval-goal.sh prep <HANDOFF.md>`를 실행한다. 하네스가 이 실행을 막으면 사용자에게 `! bash "$S/scripts/eval-goal.sh" prep <HANDOFF.md>`를 직접 실행해 달라고 안내한다. 폴더 신뢰가 없으면 `check`가 찍은 안내(새 터미널에서 `cd <경로> && claude`를 열고 신뢰를 고른 뒤 닫기)를 같은 질문에 넣는다. 폴더 신뢰는 사용자만 한다.
+2. **반복 엔진**: Claude는 `/loop`(프롬프트 `relay auto 다음 반복 <HANDOFF.md 경로>`)를 init 직후와 resume 첫 턴에 한 번만 등록하고, 완료·중단·교체 성공 때 `stop`한다. Codex는 `/loop`가 없어 한 턴 안에서 반복 본문을 순서대로 돈다. 이후 단계의 `/loop` 등록과 중지는 Claude만 한다. 반복 본문은 `resume`을 포함하지 않는다.
 3. **경계 점검(앞)**: 최대 시간·최대 반복을 본다(수치는 `eval-goal.sh status-json`, 기준은 R14). 걸리면 9단계로 간다.
 4. **unit 1~6단계(워크트리 브랜치 판)**: 단위 시작 검사 → 워크트리 브랜치 `relay/<plan>/<unit>` 생성 → 일꾼(터미널은 단위마다 새로. 패널 수·숨긴 터미널 감시는 `references/terminals.md`) → 계획자 확인·독립 검수 → 워크트리에서 커밋 → 공유 브랜치에 `--ff-only` 머지 → 정리. 공유 트리에는 이 세션만 쓴다. 명령·순서·복구 분기는 R14, 기계 부분은 `eval-goal.sh unit <HANDOFF.md> <단위>`의 `start`·`checkwt`·`commit -m <메시지>`·`merge`·`cleanup`·`recover`·`discard`다. 독립 검수 통과는 세션이 `eval-goal.sh state <HANDOFF.md> set units.<단위>.stage reviewed`로 적는다. 단계 기록은 수동 모드와 같은 `phase.sh`다(unit 6단계). `unit … start`가 단위를 `build`로 옮긴다. 세션은 확인 뒤 `move <단위> verify`·`check`·`move <단위> review`를, 독립 검수 뒤 `check <단위> review`를 적는다. `unit … commit`은 `phase.sh ready <단위>`가 통과해야 커밋한다(증거가 빠지면 거부한다). `unit … merge`가 커밋 기록과 `done`을 적는다. 상태표의 상태·종료 시각·커밋 칸은 `phase.sh`만 쓴다.
 5. **이전 터미널 정리**: 교체로 넘어온 세션이면 unit 6단계 뒤에 이전 세션 터미널이 `idle`일 때 닫는다(resume 3단계와 같은 규칙).
 6. **조건 평가**: `eval-goal.sh run`이 `cmd:`를 순서대로 돌린다(공유 트리, 반복마다 1회). 완료 판정·`judge-fail`·재사용은 R13 ⑤~⑧.
 7. **보정 단위**: 단위가 전부 `완료`인데 `cmd:`가 실패하면 원인을 확인하고 `eval-goal.sh fix add`로 보정 단위를 더한다(조건·이름·상한·중단 값은 R14 ⑪). 이어서 9·11단계를 거쳐 다음 반복으로 간다.
-8. **통합 검수**: 조건 평가가 완료 판정일 때 단위 간 정합·중복·빠진 연결만 본다(`goal/INTEGRATION_REVIEW.md`). `필수 수정`이 없으면 `/loop`를 `stop`하고 완료 보고로 간다. `필수 수정`이 있으면 7단계로 보정하고, 조건을 다시 통과하고 바뀐 부분의 재검수에 `필수 수정`이 없어야 완료다(회차 상한 2).
+8. **통합 검수**: Codex에서는 새 `integration` 세션을 쓴다. 조건 평가가 완료 판정일 때 단위 간 정합·중복·빠진 연결만 본다(`goal/INTEGRATION_REVIEW.md`). `필수 수정`이 없으면 `/loop`를 `stop`하고 완료 보고로 간다. `필수 수정`이 있으면 7단계로 보정하고, 조건을 다시 통과하고 바뀐 부분의 재검수에 `필수 수정`이 없어야 완료다(회차 상한 2).
 9. **경계 점검(뒤)·중단**: 최대 시간·최대 반복·보정 상한·`blocked`를 본다. 조건 평가와 통합 검수를 통과해 남은 단위가 없으면 완료 보고가 먼저다. 결정 대기로 남긴 단위(R15 ①)는 다른 단위를 시작할 수 있는 동안 멈춤 사유가 아니다. 그런 단위만 남았으면 `eval-goal.sh stop blocked:<단위>`로 멈추고 열린 결정을 중단 보고에 적는다. 멈추면 `eval-goal.sh stop <사유>`를 부르고 `/loop`를 `stop`한다. 사유 값과 기록 규칙은 R15 ③.
-10. **완료 보고와 자동 정리**: 먼저 `eval-goal.sh unprep <HANDOFF.md>`를 실행해 1단계의 `prep`가 넣은 Bash 허용을 뺀다. 막히면 그 항목을 지울 후보로 남긴다. 그다음 `references/closing.md` 1~4번 항목이 남았는지 본다. 지우지 않고 목록만 만든다. 남은 것이 없으면 closing.md 5번(재개 블록에 `계획 종료 <날짜>`, 자동 승인 줄은 `소진`)을 바로 적는다. 지우는 일이 없어 사용자 확인이 필요 없다. 그다음 plan 완료 화면을 쓴다(`stopped_reason`=`done`). 계획자와 교차 검토가 실행 중에 정한 결정을 되돌리는 방법과 함께 적는다(`.mmcode/DECISIONS.md`의 답한 결정). 단위별 커밋은 자동 승인 범위 안에서 이미 끝나 있다. 남은 일에는 사용자가 정할 것만 적는다: 지울 후보 목록(있을 때만. 이때는 `close 필요`라고 쓰고 5번 표시는 하지 않는다), `docs/relay/<plan>/` 기록 문서 커밋 여부, 교훈 기록 여부(작업 폴더 밖 쓰기). 지울 후보가 없으면 `close 불필요`라고 쓴다.
+10. **완료 보고와 자동 정리**: Claude에서만 `eval-goal.sh unprep <HANDOFF.md>`를 실행해 1단계의 `prep`가 넣은 Bash 허용을 뺀다. 막히면 그 항목을 지울 후보로 남긴다. 그다음 `references/closing.md` 1~4번 항목이 남았는지 본다. 지우지 않고 목록만 만든다. 남은 것이 없으면 closing.md 5번(재개 블록에 `계획 종료 <날짜>`, 자동 승인 줄은 `소진`)을 바로 적는다. 지우는 일이 없어 사용자 확인이 필요 없다. 그다음 plan 완료 화면을 쓴다(`stopped_reason`=`done`). 계획자와 교차 검토가 실행 중에 정한 결정을 되돌리는 방법과 함께 적는다(`.mmcode/DECISIONS.md`의 답한 결정). 단위별 커밋은 자동 승인 범위 안에서 이미 끝나 있다. 남은 일에는 사용자가 정할 것만 적는다: 지울 후보 목록(있을 때만. 이때는 `close 필요`라고 쓰고 5번 표시는 하지 않는다), `docs/relay/<plan>/` 기록 문서 커밋 여부, 교훈 기록 여부(작업 폴더 밖 쓰기). 지울 후보가 없으면 `close 불필요`라고 쓴다.
 11. **교체 판단·교체**: 판단은 R7 그대로다. Herdr 안에서는 같은 턴에서 `eval-goal.sh stop rotate`로 `stopped_reason`을 적고 `rotate.sh`를 실행한다. 종료 코드 0 = 성공(`/loop` stop, "교체 완료" 한 줄). 1 = 생성 전 실패(한 번 더 시도하고 또 실패하면 `rotate-failed`로 중단. 0·1·4 밖의 코드는 재시도 없이 같다). 4 = 새 세션은 떴으나 전송·대기 실패(rotate.sh가 `rotate-uncertain`을 기록하고 새 터미널에 `hc keys <주소> esc`를 보낸다. 이 세션도 `/loop` stop). 연번은 rotate.sh가 전송 전에 +1 하고 `rotated_serial`을 남긴다. 새 세션 첫 턴에서 Claude는 전이표대로 등록만 하고 턴을 끝내고(단위 작업은 첫 깨우기에서 시작), Codex(`ROTATE_KIND=codex`)는 바로 반복 본문에 들어간다. Herdr 밖에서는 인계 문서를 갱신하고 `stopped_reason`=`rotate`로 멈춘 뒤 새 세션 시작을 안내한다.
 12. **resume 전이표**: 새 세션·중단 뒤·비정상 종료 뒤 공통이다. 사람이 resume를 부른 것이 곧 재개 승인이다. 연번은 실제로 등록·진입하는 행(1·2·4행)에서만 갱신한다. `rotated_serial`이 있으면 읽기만 하고 표시를 지우며, 없으면 +1 한다. 안내만 하는 3·5행은 연번과 표시를 건드리지 않는다.
 

@@ -1,6 +1,6 @@
 # <unit> INDEPENDENT REVIEW — <날짜> — 판정: PASS | FAIL
 
-검수 범위: diff(`git diff HEAD -- …`) + 신규 테스트 실행. 티어: <sonnet|opus>.
+검수 범위: diff(`git diff HEAD -- …`) + 신규 테스트 실행. 검수자: <모델·effort>.
 <!-- 판정·발견 표·실행 명령만. 서술·요약·칭찬 금지. -->
 
 | # | 등급(필수 수정/이번 개선/후속 제안) | 위치 file:line | 문제 | 수정 요구 |

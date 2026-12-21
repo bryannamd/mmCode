@@ -11,7 +11,7 @@ trap 'rm -rf "$TMP"' EXIT
 export GIT_CONFIG_GLOBAL="$TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1 MARK="$TMP/mark" COUNT="$TMP/count" PIDF="$TMP/child.pid"
 printf '[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n' > "$GIT_CONFIG_GLOBAL"
 # auto 사전 조건(폴더 신뢰)은 실제 ~/.claude.json 대신 시험용 설정을 읽는다. $TMP 를 신뢰한 상태가 기본이다
-export MMCODE_CLAUDE_CONFIG="$TMP/claude.json"; unset ROTATE_KIND
+export MMCODE_CLAUDE_CONFIG="$TMP/claude.json"; unset ROTATE_KIND CODEX_THREAD_ID CODEX_SANDBOX CLAUDECODE
 printf '{"projects": {"%s": {"hasTrustDialogAccepted": true}}}\n' "$TMP" > "$MMCODE_CLAUDE_CONFIG"
 REALGIT=$(command -v git)
 NOCH='없음(변경 없음)'
@@ -1025,7 +1025,7 @@ printf '{"projects": {"%s": {"hasTrustDialogAccepted": true}}}\n' "${R%?}" > "$T
 OUT=$(MMCODE_CLAUDE_CONFIG="$TMP/cfg-nb.json" bash "$EG" check "$H" 2>&1); RC=$?
 t "사전 조건: 이름이 겹치는 이웃 폴더 신뢰는 인정하지 않는다" '[ $RC = 1 ] && has "FAIL 폴더 신뢰"'
 OUT=$(ROTATE_KIND=codex MMCODE_CLAUDE_CONFIG="$TMP/none.json" bash "$EG" check "$H" 2>&1); RC=$?
-t "사전 조건: ROTATE_KIND=codex 면 신뢰 검사를 건너뛴다" '[ $RC = 0 ] && hasline "PASS 폴더 신뢰" "codex"'
+t "사전 조건: ROTATE_KIND=codex 면 신뢰 검사를 건너뛴다" '[ $RC = 0 ] && has "INFO codex" && ! has "PASS 폴더 신뢰"'
 MODE=manual mkhandoff "$OKCMD" "$(row U1 src/a.txt)"
 OUT=$(MMCODE_CLAUDE_CONFIG="$TMP/none.json" bash "$EG" check "$H" 2>&1); RC=$?
 t "사전 조건: auto 가 아니면 보지 않는다" '[ $RC = 0 ] && ! has "폴더 신뢰"'
@@ -1033,6 +1033,14 @@ t "사전 조건: auto 가 아니면 보지 않는다" '[ $RC = 0 ] && ! has "�
 setup ba1 "$OKCMD" "$(row U1 src/a.txt)"
 printf '{"permissions": {"allow": ["Bash(git:*)"]}}\n' > "$R/.claude/settings.local.json"; eg check "$H"
 t "사전 조건: Bash 전체 허용 없음(Bash(git:*) 만) → FAIL 과 prep 안내" '[ $RC = 1 ] && hasline "FAIL Bash 전체 허용" "eval-goal.sh prep"'
+CODEX_THREAD_ID=fixture eg check "$H"
+t "Codex 자동 감지: Claude 권한 없이 검사" '[ $RC = 0 ] && has "INFO codex" && ! has "FAIL Bash"'
+for cmd in prep unprep; do
+  CODEX_THREAD_ID=fixture eg "$cmd" "$H"
+  t "Codex는 Claude $cmd 거부" '[ $RC = 2 ] && has "Claude 전용" && grep -qF "Bash(git:*)" "$R/.claude/settings.local.json"'
+done
+ROTATE_KIND=claude CODEX_THREAD_ID=fixture eg check "$H"
+t "명시한 Claude 우선: Bash 허용 검사" '[ $RC = 1 ] && has "FAIL Bash 전체 허용"'
 printf '{"permissions": {"allow": ["Bash"]}}\n' > "$R/.claude/settings.json"; eg check "$H"
 t "사전 조건: settings.json 의 Bash 도 통과" '[ $RC = 0 ] && has "PASS Bash 전체 허용"'
 # 잡을 결함: prep 가 다른 설정을 지우거나, 두 번 부르면 중복으로 더하고 기록한다
