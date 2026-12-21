@@ -275,7 +275,9 @@ Claude에서는 `/mmcode:design audit`, Codex에서는 `$mmcode:design audit`으
 
 - `init`은 프로젝트의 기존 테마와 화면 테스트를 재사용해 디자인 카탈로그를 구축합니다.
 - `show screen.home`은 홈 화면의 상태, UI 컴포넌트와 검증 결과를 찾습니다.
-- `sync`는 코드 변경의 영향을 받는 화면을 다시 검증하고 최신 이미지를 만듭니다. 사용자가 승인한 기준 이미지는 유지합니다.
+- `sync`는 코드 변경의 영향을 받는 화면을 다시 검증합니다. 기준 이미지는 그대로 둡니다.
+
+[저장 경로와 동기화 규칙](plugins/mmcode/skills/design/references/storage.md)에 따라 새 프로젝트는 실행법을 `docs/design/RULES.md`에 기록합니다. 기준 이미지는 `docs/design/baseline/`에서 관리합니다. 동기화 후 사람은 `build/design/index.html`을 열고 에이전트는 `build/design/registry.json`을 읽습니다. 기존 프로젝트는 실제 경로와 명령을 유지합니다.
 
 ---
 
