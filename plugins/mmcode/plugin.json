@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "mmcode",
   "version": "0.2.0",
-  "description": "밀리미터 단위로 일하는 코딩 에이전트 절차. Claude Code·Codex 공용 스킬 8개(go · explain · plan · pair · relay · check-impact · check-benchmark · make-verifier)와 설치 확인용 probe.",
+  "description": "밀리미터 단위로 일하는 코딩 에이전트 절차. Claude Code·Codex 공용 스킬 9개(go · explain · plan · pair · relay · check-impact · check-benchmark · make-verifier · design)와 설치 확인용 probe.",
   "author": {
     "name": "bryannamd",
     "url": "https://github.com/bryannamd"
@@ -16,7 +16,7 @@
       "interface": {
         "displayName": "mmCode",
         "shortDescription": "밀리미터 단위로 일하는 코딩 에이전트 절차",
-        "longDescription": "작업 입구(go)가 경로를 고르고, 코드를 고치기 전에 작업 이해 화면을 먼저 보여주고(explain), 계획자·일꾼으로 나눠 엄격한 시험과 교차 검토로 실행하고(plan), 다른 코딩 에이전트에 코딩을 맡기고(pair), 큰 작업은 단위로 쪼개 세션을 넘기며 이어 달리고(relay), 변경 영향 범위와 성능 수치를 실행으로 점검하고(check-impact·check-benchmark), 프로젝트 전용 검증 스킬을 만든다(make-verifier).",
+        "longDescription": "작업 입구(go)가 경로를 고르고, 코드를 고치기 전에 작업 이해 화면을 먼저 보여주고(explain), 계획자·일꾼으로 나눠 엄격한 시험과 교차 검토로 실행하고(plan), 다른 코딩 에이전트에 코딩을 맡기고(pair), 큰 작업은 단위로 쪼개 세션을 넘기며 이어 달리고(relay), 변경 영향 범위와 성능 수치를 실행으로 점검하고(check-impact·check-benchmark), 프로젝트 전용 검증 스킬을 만들고(make-verifier), 프로젝트의 디자인 시스템을 구축하고 점검한다(design).",
         "developerName": "bryannamd",
         "category": "Productivity",
         "capabilities": ["Instructions"],

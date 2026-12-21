@@ -1,0 +1,4 @@
+interface:
+  display_name: "design · 디자인 시스템 관리"
+  short_description: "앱과 웹의 디자인 토큰, UI 컴포넌트, 화면 상태와 UX 흐름을 연결하고 점검합니다"
+  default_prompt: "$mmcode:design audit으로 현재 프로젝트의 디자인 기준과 화면 목록에서 누락된 상태를 찾아줘."

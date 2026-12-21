@@ -9,7 +9,7 @@
     {
       "name": "mmcode",
       "source": "./plugins/mmcode",
-      "description": "밀리미터 단위로 일하는 코딩 에이전트 절차. go · explain · plan · pair · relay · check-impact · check-benchmark · make-verifier. 설치 확인용 probe 포함.",
+      "description": "밀리미터 단위로 일하는 코딩 에이전트 절차. go · explain · plan · pair · relay · check-impact · check-benchmark · make-verifier · design. 설치 확인용 probe 포함.",
       "category": "workflow",
       "tags": ["claude-code", "codex", "skills", "workflow", "orchestration", "korean"]
     }
