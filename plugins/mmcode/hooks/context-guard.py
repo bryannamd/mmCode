@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""컨텍스트 사용률이 기준(기본 70%)을 넘으면 새 세션으로 인계하라는 안내를 모델에 넣는 UserPromptSubmit 훅.
+"""컨텍스트 사용률이 기준(기본 70%) 이상이면 도구별 인계 규칙을 안내하는 UserPromptSubmit 훅.
 
 Claude Code와 Codex가 같은 hooks.json으로 부른다. 표준 라이브러리만 쓴다.
 사용률을 구하는 곳(앞에서부터):
@@ -48,10 +48,10 @@ def from_transcript(path):
             u = m["usage"]
             claude = sum(u.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
     if codex is not None:
-        return codex
+        return codex, "AGENTS.md"
     if claude:
         window = int(os.environ.get("MMCODE_CONTEXT_WINDOW", "0")) or (1_000_000 if claude > 200_000 else 0)
-        return 100 * claude / window if window else None
+        return (100 * claude / window, "CLAUDE.md") if window else None
     return None
 
 
@@ -59,7 +59,7 @@ def usage(payload):
     sid = payload.get("session_id")
     if sid:
         try:
-            return from_tap(sid)
+            return from_tap(sid), "CLAUDE.md"
         except (OSError, ValueError, KeyError, TypeError):
             pass
     path = payload.get("transcript_path")
@@ -68,16 +68,20 @@ def usage(payload):
 
 def main():
     try:
-        pct = usage(json.load(sys.stdin))
+        reading = usage(json.load(sys.stdin))
     except Exception:
         return
-    if pct is None or pct < THRESHOLD:
+    if reading is None:
+        return
+    pct, rules = reading
+    if pct < THRESHOLD:
         return
     text = (
-        f"컨텍스트 사용률이 {pct:.0f}%로 기준 {THRESHOLD:.0f}%를 넘었다. "
-        "지금 하는 단위를 마친 뒤 사용자에게 새 세션으로 인계하기를 권한다. "
-        "인계 문서에는 목표, 바꾼 파일과 미커밋 상태, 검증 결과, 남은 일을 적는다(relay 스킬이 있으면 그 절차). "
-        "사용자 승인 없이 세션을 바꾸거나 작업을 멈추지 않는다."
+        f"컨텍스트 사용률 {pct:.0f}% (기준 {THRESHOLD:.0f}%). "
+        f"현재 작업 단위를 마친 뒤 적용 중인 {rules}의 세션 인계 규칙을 따른다. "
+        "자동 인계 지시가 없으면 현재 세션을 유지한다. "
+        "인계할 때는 목표, 바꾼 파일과 미커밋 상태, 검증 결과, 남은 일을 기록한다. "
+        "커밋과 푸시는 기존 승인 규칙을 따른다."
     )
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}, ensure_ascii=False))
 
