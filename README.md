@@ -209,7 +209,7 @@ Claude Code에서는 `/probe`, Codex에서는 `$mmcode:probe`를 입력합니다
 
 #### 실행 환경별 모델 선택
 
-Claude Code는 기존 Opus·Fable 계획자와 Sonnet·Haiku 일꾼을 유지합니다. Codex는 `$mmcode:plan`과 `$mmcode:relay`에서 다음 기준을 씁니다.
+Claude Code는 Opus 계획자와 Sonnet·Haiku 일꾼을 씁니다. 메인 세션이 Fable이면 Fable이 계획자를 맡습니다. Codex는 `$mmcode:plan`과 `$mmcode:relay`에서 다음 기준을 씁니다.
 
 | 작업 | Codex 기본값 |
 |---|---|

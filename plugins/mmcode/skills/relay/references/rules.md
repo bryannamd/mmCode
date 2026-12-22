@@ -4,7 +4,7 @@
 |---|---|---|
 | R1 | Codex는 이미 허용된 작업 경로에서만 편집한다. Claude에서 다른 저장소를 만져야 하면 `.claude/settings.json` `permissions.additionalDirectories` 에 등록하고 일꾼이 직접 편집한다. stage/manifest/apply 복사 절차를 만들지 않는다. 등록은 인계 문서 "종료 시 제거" 절에 기록 | 이전 계획에서 stage/apply 가 단위당 가장 큰 낭비였음 |
 | R2 | 검증 1회. 일꾼이 실행한 로그를 계획자가 읽고 diff 만 검토. 검수자는 diff + 신규 테스트만 실행. 무거운 통합 테스트는 2~3단위마다 1회(단위 끝 `run_in_background`). lint 는 pathspec 파일만(`eslint <files>`), 전체 lint·기준선 비교 로그 금지 | 실행 3회 → 1회. 전체 lint 로그는 회당 600KB+ |
-| R3 | Codex는 plan 3절에서 검수 역할을 고른다. Claude는 순수 모듈·테스트 = sonnet(`/code-review low` 대체 가능), 저장 트랜잭션·권한 경계·lease·동시성 = opus. 적대 프로브는 Claude Opus 또는 Codex 고위험 검수에서만 한다. 재위임으로 등급을 올려 짠 코드는 그 등급 이상이 검수한다 | 검수 비용 절반 이하 |
+| R3 | Codex는 plan 3절에서 검수 역할을 고른다. Claude는 순수 모듈·테스트 = sonnet medium(`/code-review low` 대체 가능), 저장 트랜잭션·권한 경계·lease·동시성 = opus high. 적대 프로브는 Claude Opus 또는 Codex 고위험 검수에서만 한다. 재위임으로 등급을 올려 짠 코드는 그 등급 이상이 검수한다 | 검수 비용 절반 이하 |
 | R4 | 단위 크기: 브리프 1 → 일꾼 1 → 검수 1 → 커밋 1. 인계 문서는 단위 끝에 상태표 한 행만 갱신 | 의식 횟수 절반 |
 | R5 | 일꾼 티어는 plan 3절 표를 따른다. Claude 계획자가 있는 탭에 codex가 있으면 순수 모듈은 codex(`pair`) | 단가와 완주까지의 총소모(재위임·검수·교체 포함) |
 | R6 | 병렬은 서로 다른 파일의 순수 모듈만. 같은 파일 체인은 직렬. 병렬 편집은 `isolation: worktree` 또는 별도 파일 | 충돌 회피, 병렬은 시간만 줄이고 토큰은 안 줄임 |
