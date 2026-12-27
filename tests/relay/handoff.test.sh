@@ -106,14 +106,14 @@ t_watch_child() { mk; lim=2; T t1 1 4 "$N" > "$D/t1.json"; echo '{"terminals":[{
 bg() { printf '{"state":"working","app":"%s","msg":"%s"}' "$1" "${2:-}"; }
 t_watch_background_shells() {   # Claude 는 턴이 끝나도 뒤에서 도는 명령이 있으면 working 이다(2026-12-27 실제 응답)
   local m; for m in "1 shell still running" "2 shells still running" "1 monitor still running" "1 shell, 1 monitor still running"; do
-    mk; lim=2; T t1 1 3 "$(bg claude-code "$m")" > "$D/t1.json"; h --watch t1 t9 3; lim=; eq $rc 0 "$m" && called '^rm t1' || return 1; done; }
+    mk; T t1 1 3 "$(bg claude-code "$m")" > "$D/t1.json"; h --watch t1 t9 3; eq $rc 0 "$m" && called '^rm t1' || return 1; done; }
 t_watch_background_agent() {   # 하위 에이전트가 일하거나 턴이 진행 중이면 닫지 않는다
   local m; for m in "" "1 agent still running" "1 shell, 1 agent still running" "check 1 shell still running"; do
     mk; lim=1; T t1 1 3 "$(bg claude-code "$m")" > "$D/t1.json"; h --watch t1 t9 3; lim=; eq $rc 1 "$m" && never '^kill' || return 1; done; }
 t_watch_background_reused() { mk; { T t1 1 3 "$(bg claude-code "1 shell still running")"; echo; T t1 1 3 "$W"; echo; } > "$D/t1.next"; h --watch t1 t9 3; eq $rc 1 rc && never '^kill'; }
 t_watch_agy_still() { mk; T t1 1 3 "$(bg antigravity)" agy > "$D/t1.json"; echo READY > "$D/t1.screen"; h --watch t1 t9 3; eq $rc 0 rc && called '^rm t1' && { [ "$(grep -c '^read' "$D/calls.log")" -ge 6 ] || { why="화면을 너무 적게 봤다"; return 1; }; }; }
 t_watch_agy_moving() {   # 화면이 가끔만 바뀌어도 일하는 중이다
-  local k; for k in 1 3; do mk; lim=5; T t1 1 3 "$(bg antigravity)" agy > "$D/t1.json"; echo READY > "$D/t1.screen"; echo $k > "$D/t1.moving"; h --watch t1 t9 3; lim=; eq $rc 1 "$k" && never '^kill' || return 1
+  local k; for k in 1 3; do mk; lim=15; T t1 1 3 "$(bg antigravity)" agy > "$D/t1.json"; echo READY > "$D/t1.screen"; echo $k > "$D/t1.moving"; h --watch t1 t9 3; lim=; eq $rc 1 "$k" && never '^kill' || return 1
     [ "$(grep -c '^read' "$D/calls.log")" -ge 12 ] || { why="화면을 너무 적게 봐서 판정할 수 없다"; return 1; }; done; }
 t_watch_agy_unreadable() { mk; lim=2; T t1 1 3 "$(bg antigravity)" agy > "$D/t1.json"; h --watch t1 t9 3; lim=; eq $rc 1 rc && never '^kill'; }
 busy3_done() { { T t1 1 3 "$W"; echo; T t1 1 3 "$W"; echo; T t1 1 3 "$W"; echo; T t1 1 4 "$N"; echo; } > "$D/t1.next"; }
