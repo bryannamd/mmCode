@@ -7,10 +7,12 @@ trap 'rm -f "$fake/codex"; rmdir "$fake"' EXIT
 printf '%s\n' '#!/bin/sh' 'echo "$@"' > "$fake/codex"
 chmod +x "$fake/codex"
 export PATH="$fake:$PATH"
-unset ROTATE_KIND CLAUDECODE CODEX_THREAD_ID CODEX_SANDBOX
+unset ROTATE_KIND CLAUDECODE CODEX_THREAD_ID CODEX_SANDBOX ANTIGRAVITY_AGENT
 [ "$(bash "$runtime")" = claude ]
 [ "$(CODEX_SANDBOX=seatbelt bash "$runtime")" = codex ]
 [ "$(CLAUDECODE=1 CODEX_THREAD_ID=fixture bash "$runtime")" = claude ]
+[ "$(ANTIGRAVITY_AGENT=1 bash "$runtime")" = agy ]
+[ "$(CLAUDECODE=1 ANTIGRAVITY_AGENT=1 bash "$runtime")" = claude ]
 check() {
   local model=$1 effort=$2
   shift 2

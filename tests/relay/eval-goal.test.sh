@@ -11,7 +11,7 @@ trap 'rm -rf "$TMP"' EXIT
 export GIT_CONFIG_GLOBAL="$TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1 MARK="$TMP/mark" COUNT="$TMP/count" PIDF="$TMP/child.pid"
 printf '[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n' > "$GIT_CONFIG_GLOBAL"
 # auto 사전 조건(폴더 신뢰)은 실제 ~/.claude.json 대신 시험용 설정을 읽는다. $TMP 를 신뢰한 상태가 기본이다
-export MMCODE_CLAUDE_CONFIG="$TMP/claude.json"; unset ROTATE_KIND CODEX_THREAD_ID CODEX_SANDBOX CLAUDECODE
+export MMCODE_CLAUDE_CONFIG="$TMP/claude.json"; unset ROTATE_KIND CODEX_THREAD_ID CODEX_SANDBOX CLAUDECODE ANTIGRAVITY_AGENT
 printf '{"projects": {"%s": {"hasTrustDialogAccepted": true}}}\n' "$TMP" > "$MMCODE_CLAUDE_CONFIG"
 REALGIT=$(command -v git)
 NOCH='없음(변경 없음)'

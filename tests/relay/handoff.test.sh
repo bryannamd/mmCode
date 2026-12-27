@@ -13,6 +13,7 @@ mkdir -p "$tmp/bin"
 cat > "$tmp/bin/hc" <<'FAKE'
 #!/usr/bin/env bash
 echo "$*" >> "$D/calls.log"; a=${!#}
+[ -z "${HC_DENIED:-}" ] || { echo '{"error":{"kind":"unavailable","message":"cannot open core start lock: Operation not permitted (os error 1)"}}' >&2; exit 5; }
 gone() { echo '{"error":{"kind":"not_found"}}' >&2; exit 3; }
 case "$1" in
   get) [ -f "$D/$a.json" ] || gone
@@ -20,7 +21,7 @@ case "$1" in
          if [ "$l" = gone ]; then mv "$D/$a.json" "$D/$a.was"; gone; fi; echo "$l" > "$D/$a.json"; fi
        cat "$D/$a.json" ;;
   ls) cat "$D/ls.json" 2>/dev/null || echo '{"terminals":[]}' ;;
-  read) cat "$D/$a.screen" 2>/dev/null ;;
+  read) cat "$D/$a.screen" 2>/dev/null; [ ! -f "$D/$a.moving" ] || echo $(($(grep -c '^read' "$D/calls.log") / $(cat "$D/$a.moving"))) ;;   # .moving 의 N: N 번 읽을 때마다 화면이 바뀐다
   run) [ -z "${RUN_FAIL:-}" ] || exit 1; echo '{"address":"t99"}' ;;
   kill) [ -n "${KILL_FAIL:-}" ] || touch "$D/$a.killed" ;;
   rm) [ -f "$D/$a.killed" ] || exit 1; mv "$D/$a.json" "$D/$a.was" ;;
@@ -32,6 +33,7 @@ printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sleep"
 # 실행한 셸의 계보가 섞이지 않게 handoff.sh → 모의 부모 → PID 1로 고정한다.
 cat > "$tmp/bin/ps" <<'FAKE'
 #!/bin/sh
+[ -z "${PS_DENIED:-}" ] || { echo "Operation not permitted" >&2; exit 126; }
 case "$*" in
   "-o ppid= -p $TEST_PARENT_PID") echo 1 ;;
   "-o ppid= -p "*) echo "$TEST_PARENT_PID" ;;
@@ -67,9 +69,14 @@ t_daemon_wrong_env() {   # 환경 변수는 살아 있는 남의 codex(t1), 실�
 t_daemon_stale_env() { mk; daemon; self=t77; echo 'handoff.sh --name "인계 2" --kind claude' > "$D/t2.screen"; go; eq $rc 0 rc && called '--watch t2 t9 7'; }
 t_daemon_empty_env() { mk; daemon; self=; echo 'handoff.sh --name "인계 2" --kind claude' > "$D/t2.screen"; go; eq $rc 0 rc && called '--watch t2 t9 7'; }
 t_empty_env_ancestor() { mk; daemon; self=; T t2 $$ 7 "$W" > "$D/t2.json"; go; eq $rc 0 rc && called '--watch t2 t9 7' && never '^read'; }   # codex --no-daemon: 화면 없이 계보로 찾는다
+t_codex_ps_denied() {   # Codex 샌드박스는 ps 를 막고 화면의 명령은 한 줄로 잘린다(2026-12-27). 그래도 실제 계보로 찾는다
+  mk; daemon; self=; T t2 $$ 7 "$W" > "$D/t2.json"; ex=(PS_DENIED=1); go; eq $rc 0 rc && called '--watch t2 t9 7' && never '^read'; }
 t_daemon_ambiguous() { mk; daemon; for x in t1 t2; do echo 'handoff.sh --name "인계 2" --kind claude' > "$D/$x.screen"; done; go; eq $rc 3 rc && never '^app' && never '^run'; }
 t_unknown_self() { mk; daemon; go; eq $rc 3 rc && never '^app' && never '^run'; }
 t_outside() { mk; self=; go; eq $rc 3 rc && never '^app'; }
+t_to_agy() {   # 폴더 신뢰 창을 막고, 첫 지시는 입력이 아니라 실행 인자로 준다
+  mk; go agy; eq $rc 0 rc && called '--argv \["agy","--settings","{.*trustedWorkspaces.*handoff-test.*}","-i","문서를 읽고 이어서 진행"\]' && never '--task' && called '--watch t1 t9 3'; }
+t_agy_sandbox() { mk; ex=(HC_DENIED=1 ANTIGRAVITY_AGENT=1); go; eq $rc 3 rc && never '^app' && case "$out" in *"샌드박스 밖"*) ;; *) why="안내 없음: $out"; return 1 ;; esac; }
 t_app_fail() { mk; ex=(APP_FAIL=1); go; eq $rc 1 rc && never '^run'; }
 t_run_fail() { mk; ex=(RUN_FAIL=1); go; eq $rc 4 rc && never '^kill'; }
 t_bad_input() { mk; go gemini; eq $rc 2 rc; h --name a --kind claude --folder rel --task b; eq $rc 2 "상대 경로" && never '^app'; }
@@ -96,6 +103,36 @@ t_watch_new_dead() { mk; T t1 1 4 "$N" > "$D/t1.json"; mv "$D/t9.json" "$D/x"; h
 t_watch_new_blocked() { mk; lim=2; T t1 1 4 "$N" > "$D/t1.json"; T t9 5 0 '{"state":"blocked"}' > "$D/t9.json"; h --watch t1 t9 3; lim=; eq $rc 1 rc && never '^kill'; }
 t_watch_reused() { mk; T t1 1 4 "$W" > "$D/t1.json"; h --watch t1 t9 3; eq $rc 1 rc && never '^kill'; }   # 인계 뒤 사용자가 다시 쓰는 세션
 t_watch_child() { mk; lim=2; T t1 1 4 "$N" > "$D/t1.json"; echo '{"terminals":[{"address":"t5","parent":"t1","status":"working"}]}' > "$D/ls.json"; h --watch t1 t9 3; lim=; eq $rc 1 rc && never '^kill'; }
+bg() { printf '{"state":"working","app":"%s","msg":"%s"}' "$1" "${2:-}"; }
+t_watch_background_shells() {   # Claude 는 턴이 끝나도 뒤에서 도는 명령이 있으면 working 이다(2026-12-27 실제 응답)
+  local m; for m in "1 shell still running" "2 shells still running" "1 monitor still running" "1 shell, 1 monitor still running"; do
+    mk; lim=2; T t1 1 3 "$(bg claude-code "$m")" > "$D/t1.json"; h --watch t1 t9 3; lim=; eq $rc 0 "$m" && called '^rm t1' || return 1; done; }
+t_watch_background_agent() {   # 하위 에이전트가 일하거나 턴이 진행 중이면 닫지 않는다
+  local m; for m in "" "1 agent still running" "1 shell, 1 agent still running" "check 1 shell still running"; do
+    mk; lim=1; T t1 1 3 "$(bg claude-code "$m")" > "$D/t1.json"; h --watch t1 t9 3; lim=; eq $rc 1 "$m" && never '^kill' || return 1; done; }
+t_watch_background_reused() { mk; { T t1 1 3 "$(bg claude-code "1 shell still running")"; echo; T t1 1 3 "$W"; echo; } > "$D/t1.next"; h --watch t1 t9 3; eq $rc 1 rc && never '^kill'; }
+t_watch_agy_still() { mk; T t1 1 3 "$(bg antigravity)" agy > "$D/t1.json"; echo READY > "$D/t1.screen"; h --watch t1 t9 3; eq $rc 0 rc && called '^rm t1' && { [ "$(grep -c '^read' "$D/calls.log")" -ge 6 ] || { why="화면을 너무 적게 봤다"; return 1; }; }; }
+t_watch_agy_moving() {   # 화면이 가끔만 바뀌어도 일하는 중이다
+  local k; for k in 1 3; do mk; lim=5; T t1 1 3 "$(bg antigravity)" agy > "$D/t1.json"; echo READY > "$D/t1.screen"; echo $k > "$D/t1.moving"; h --watch t1 t9 3; lim=; eq $rc 1 "$k" && never '^kill' || return 1
+    [ "$(grep -c '^read' "$D/calls.log")" -ge 12 ] || { why="화면을 너무 적게 봐서 판정할 수 없다"; return 1; }; done; }
+t_watch_agy_unreadable() { mk; lim=2; T t1 1 3 "$(bg antigravity)" agy > "$D/t1.json"; h --watch t1 t9 3; lim=; eq $rc 1 rc && never '^kill'; }
+busy3_done() { { T t1 1 3 "$W"; echo; T t1 1 3 "$W"; echo; T t1 1 3 "$W"; echo; T t1 1 4 "$N"; echo; } > "$D/t1.next"; }
+t_watch_new_handed_on() {   # 새 세션이 일하다 다음 세션으로 넘기고(닫기 감시가 보였다) 사라졌다. 옛 세션은 그래도 닫는다
+  mk; { T t9 5 0 "$W"; echo; echo gone; } > "$D/t9.next"; busy3_done; echo '{"terminals":[{"address":"t20","name":"close-t9-t10"}]}' > "$D/ls.json"; h --watch t1 t9 3; eq $rc 0 rc && called '^rm t1'; }
+t_watch_new_closed_by_user() {   # 넘긴 적 없이 사라졌다(사용자가 새 탭을 닫음). 옛 세션을 남긴다
+  mk; { T t9 5 0 "$W"; echo; echo gone; } > "$D/t9.next"; busy3_done; echo '{"terminals":[{"address":"t20","name":"close-t99-t10"}]}' > "$D/ls.json"; h --watch t1 t9 3; eq $rc 1 rc && never '^kill'; }
+crashed() { T t9 5 1 null | sed 's/"live"/"finished"/'; }
+t_watch_new_crashed() {   # 새 세션이 일하다 끝난 채 남아 있으면(오류) 옛 세션이 일하든 쉬든 남긴다
+  local st; for st in "$W" "$N"; do
+    mk; lim=5; T t1 1 3 "$st" > "$D/t1.json"; { T t9 5 0 "$W"; echo; crashed; echo; } > "$D/t9.next"; h --watch t1 t9 3; lim=; eq $rc 1 "$st" && never '^kill' || return 1
+    case "$out" in *"일하다가 끝났거나"*) ;; *) why="이유가 다르다: $out"; return 1 ;; esac; done; }
+t_watch_new_closing() {   # 넘기고 닫히는 중에는 잠깐 finished 로 보인다. 바로 포기하지 않는다
+  mk; { T t9 5 0 "$W"; echo; crashed; echo; echo gone; } > "$D/t9.next"; busy3_done; echo '{"terminals":[{"address":"t20","name":"close-t9-t10"}]}' > "$D/ls.json"; h --watch t1 t9 3; eq $rc 0 rc && called '^rm t1'; }
+t_watch_new_back_to_shell() {   # 새 탭은 셸 안에서 에이전트를 띄운다. 에이전트가 죽으면 finished 가 아니라 빈 셸로 남는다
+  mk; T t1 1 4 "$N" > "$D/t1.json"; { T t9 5 0 "$W"; echo; T t9 5 0 null mv; echo; T t9 5 0 null zsh; echo; } > "$D/t9.next"; h --watch t1 t9 3; eq $rc 1 rc && never '^kill'; }
+t_watch_new_booting() { mk; T t1 1 4 "$N" > "$D/t1.json"; { for _ in 1 2 3 4 5; do T t9 5 0 null zsh; echo; done; T t9 5 0 "$W"; echo; } > "$D/t9.next"; h --watch t1 t9 3; eq $rc 0 rc && called '^rm t1'; }   # 아직 뜨는 중인 셸은 기다린다
+t_watch_new_recovers() { mk; T t1 1 4 "$N" > "$D/t1.json"; { T t9 5 0 '{"state":"error"}'; echo; T t9 5 0 '{"state":"error"}'; echo; T t9 5 0 "$W"; echo; } > "$D/t9.next"; h --watch t1 t9 3; eq $rc 0 rc && called '^rm t1'; }
+t_watch_new_error() { mk; lim=2; T t1 1 4 "$N" > "$D/t1.json"; { T t9 5 0 "$W"; echo; T t9 5 1 '{"state":"error"}'; echo; } > "$D/t9.next"; h --watch t1 t9 3; lim=; eq $rc 1 rc && never '^kill'; }
 t_watch_shell() { mk; T t1 1 3 null zsh > "$D/t1.json"; h --watch t1 t9 3; eq $rc 0 rc && called '^rm t1'; }
 t_watch_gone() { mk; echo gone > "$D/t1.next"; h --watch t1 t9 3; eq $rc 0 rc && never '^kill'; }
 t_watch_kill_fails() { mk; ex=(KILL_FAIL=1); T t1 1 4 "$I" > "$D/t1.json"; h --watch t1 t9 3; eq $rc 1 rc && called notify; }

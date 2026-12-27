@@ -71,8 +71,8 @@ description: 큰 작업을 "단위 표"로 쪼개 브리프→일꾼→독립 �
 ```bash
 bash "$S/scripts/rotate.sh" <prefix> <HANDOFF.md> [PLAN.md]
 ```
-Codex는 다음 계획자도 Astra high로 띄운다. 설계·고위험 작업이면 `ROTATE_EFFORT=xhigh`를 붙인다.
-Herdr에서 실행한다. 스크립트가 인계 문서 스냅샷(`archive/HANDOFF.#N.md`, docs 가 gitignore 라 이력이 없기 때문) → `hc run --bg --no-parent --name <prefix>-N`(내 탭 라벨을 붙여 같은 탭에 보이게) → `hc wait` 로 준비 확인 → 표시 라벨 `relay=<prefix> (#N)` → 재개 프롬프트(인계 경로 포함) 를 `hc send --wait` 로 전송 → 전송 성공 후 세션 연번 갱신 → 이 세션 터미널의 닫기 예약(`handoff.sh --reserve`)까지 한다. 현재 세션은 "교체 완료, 이 세션 종료" 한 줄만 남기고 바로 턴을 끝낸다. 턴이 끝나면 감시 터미널이 이 세션의 패널만 닫는다(직접 닫지 않는다). 출력에 "닫기를 예약하지 못했다"가 있으면 사용자에게 이 패널만 닫아 달라고 알린다. 새 세션이 같은 탭에 있어 탭을 닫으면 새 세션도 끝난다. relay 계획이 없는 일반 인계는 `scripts/handoff.sh`를 쓴다(`--name`·`--kind claude|codex`·`--folder`·`--task`).
+다음 세션의 종류는 `ROTATE_KIND=claude|codex|agy`로 고른다(생략하면 지금 실행 주체와 같다. agy는 일반 모드만 된다). agy에서 부를 때는 이 명령을 터미널 샌드박스 밖에서 실행하도록 요청한다(안에서는 Herdr 접속이 막혀 종료 코드 3이 난다). 새 세션도 써야 하는 서버를 Bash `run_in_background`로 켜 두었으면 이 세션과 함께 꺼질 수 있으므로, 교체 전에 `hc run --bg --outlive-parent`로 옮기고 인계 문서에 적는다. Codex는 다음 계획자도 Astra high로 띄운다. 설계·고위험 작업이면 `ROTATE_EFFORT=xhigh`를 붙인다.
+Herdr에서 실행한다. 준비·재전송에 1~2분, auto Claude는 첫 턴 대기까지 몇 분이 걸릴 수 있으니 Claude는 Bash 도구의 `timeout`을 600000으로 준다. 스크립트가 인계 문서 스냅샷(`archive/HANDOFF.#N.md`, docs 가 gitignore 라 이력이 없기 때문) → `hc run --bg --no-parent --name <prefix>-N`(내 탭 라벨을 붙여 같은 탭에 보이게) → `hc wait` 로 준비 확인 → 표시 라벨 `relay=<prefix> (#N)` → 재개 프롬프트(인계 경로 포함) 를 `hc send --wait` 로 전송 → 전송 성공 후 세션 연번 갱신 → 이 세션 터미널의 닫기 예약(`handoff.sh --reserve`)까지 한다. 현재 세션은 "교체 완료, 이 세션 종료" 한 줄만 남기고 바로 턴을 끝낸다. 턴이 끝나면 감시 터미널이 이 세션의 패널만 닫는다(직접 닫지 않는다). 출력에 "닫기를 예약하지 못했다"가 있으면 사용자에게 이 패널만 닫아 달라고 알린다. 새 세션이 같은 탭에 있어 탭을 닫으면 새 세션도 끝난다. relay 계획이 없는 일반 인계는 `scripts/handoff.sh`를 쓴다(`--name`·`--kind claude|codex|agy`·`--folder`·`--task`).
 Herdr 밖이면 스크립트가 거부한다 → 인계 문서만 갱신하고 사용자에게 새 세션 시작을 안내한다. 다른 오케스트레이터는 쓰지 않는다.
 
 ## auto — 완료 조건까지 무인 반복

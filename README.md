@@ -233,7 +233,7 @@ Claude Code는 Opus 계획자와 Sonnet·Haiku 일꾼을 씁니다. 메인 세�
 
 - 시작: `/go <작업>. 끝까지 자동으로`라고 말합니다. 계획 초안을 쓰고 정할 것을 한 번에 묻습니다. 승인한 범위 안에서 자동으로 진행합니다.
 - Codex는 한 턴에서 반복하고 세션 교체 시 Codex로 이어갑니다. 샌드박스와 승인 정책을 그대로 따릅니다. 다른 AI 두 종류의 판단이 필요한 결정은 보류하고 독립된 다음 단위로 넘어갑니다.
-- `bash plugins/mmcode/skills/relay/scripts/runtime.sh`로 감지 결과를 봅니다. `ROTATE_KIND=claude` 또는 `ROTATE_KIND=codex`를 지정하면 해당 값이 우선합니다.
+- `bash plugins/mmcode/skills/relay/scripts/runtime.sh`로 감지 결과를 봅니다. `ROTATE_KIND=claude`, `ROTATE_KIND=codex`, `ROTATE_KIND=agy`(일반 모드만)를 지정하면 해당 값이 우선합니다.
 
 Claude Code에서만 다음 준비가 필요합니다.
 

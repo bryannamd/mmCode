@@ -3,7 +3,7 @@
 # 사용: rotate.sh [--print-prompt] <prefix> <HANDOFF.md> [PLAN.md]   (HC_TERMINAL_ID 필요. --print-prompt 는 불필요)
 # --print-prompt: 아무것도 바꾸지 않고 재개 프롬프트만 stdout 에 출력한다(Herdr 밖에서도 된다).
 # 새 세션의 effort 는 환경변수로 정한다: ROTATE_EFFORT=low|medium|high|xhigh|max (없으면 사용자 기본값)
-# 새 세션의 에이전트 종류: ROTATE_KIND=claude|codex (생략하면 runtime.sh로 감지). Codex 계획자는 기본 high.
+# 새 세션의 에이전트 종류: ROTATE_KIND=claude|codex|agy (생략하면 runtime.sh로 감지). Codex 계획자는 기본 high. agy 는 일반 모드만 된다.
 # hc 실행 파일: ROTATE_HC_BIN (없으면 hc). 시험에서 가짜 hc 로 바꿀 때 쓴다.
 # 새 터미널은 --no-parent 로 띄운다. 부모가 있으면 이 세션이 끝날 때 새 세션도 같이 끝난다.
 # 내 터미널의 herdr.space·herdr.tab 라벨을 그대로 붙여 같은 탭의 새 패널로 보이게 한다. 라벨이 없으면 화면에 안 보이는 터미널로 띄운다.
@@ -41,7 +41,9 @@ kind=$(relay_kind)
 if [ "$kind" = codex ]; then
   codex_command planner "$effort"
 else
-  agent_cmd=(claude)
+  agent_cmd=("$kind")
+  # agy 는 처음 여는 폴더에서 신뢰 창에 멈춘다. 이번 실행에만 이 폴더를 신뢰한다(terminals.md 1.1절).
+  [ "$kind" != agy ] || agent_cmd+=(--settings "$(python3 -I -c 'import json, sys; print(json.dumps({"trustedWorkspaces": [sys.argv[1]]}, ensure_ascii=False))' "$PWD")")
   [ -z "$effort" ] || agent_cmd+=(--effort "$effort")
 fi
 cur=$(grep -E -m1 "세션 연번:\s*$prefix \(#[0-9]+\)" "$handoff" | sed -E 's/.*\(#([0-9]+)\).*/\1/' || true)
@@ -51,6 +53,7 @@ name="${prefix}-${next}"
 # auto 모드 판정: 재개 블록의 '모드: auto' 줄. 기계 상태 파일은 인계 문서 옆 goal/state.json 이다.
 auto=0; if grep -Eq '^[[:space:]]*모드:[[:space:]]*auto([^A-Za-z0-9_-]|$)' "$handoff"; then auto=1; fi
 state="$(dirname "$handoff")/goal/state.json"
+[ "$auto$kind" != 1agy ] || { echo "auto 모드는 agy 로 이어 갈 수 없다. ROTATE_KIND=claude 또는 codex 를 지정한다." >&2; exit 2; }
 prompt="$handoff 의 재개 지시부터 진행(mmcode:relay 스킬 resume 모드)."
 [ -n "$plan" ] && prompt="$prompt 계획: $plan."
 # 닫기 예약은 이 스크립트가 직접 새 세션을 띄울 때만 된다. 프롬프트만 출력할 때는 새 세션에 닫기를 부탁한다.
@@ -70,6 +73,8 @@ if [ "$auto" = 1 ]; then
     || { echo "auto 모드인데 state.json 이 없거나 JSON 객체가 아니다: $state" >&2; exit 2; }
 fi
 
+case "$("$hc_bin" ls --json 2>&1 >/dev/null)" in *"Operation not permitted"*)
+  echo "샌드박스가 Herdr 접속을 막았다. 아무것도 바꾸지 않았다. 같은 명령을 샌드박스 밖에서 실행하도록 요청해 다시 실행한다." >&2; exit 3 ;; esac
 # Codex 배경 서버를 거친 세션은 HC_TERMINAL_ID 가 비었거나 남의 주소·사라진 주소다. 검증한 주소로 바꾼다.
 handoff_sh="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/handoff.sh"
 self_ok=0
@@ -184,6 +189,13 @@ start_term() {  # $1 이름으로 새 터미널을 띄운다. 결과 JSON 은 st
   start_err=$(cat "$e"); rm -f "$e"
   return "$rc"
 }
+send_term() {  # 재개 프롬프트를 한 번 보낸다. 결과 JSON 은 send_out, 오류 JSON 은 send_err 에 남긴다.
+  local e rc=0
+  e=$(mktemp "${TMPDIR:-/tmp}/rotate-send.XXXXXX") || return 1
+  send_out=$("$hc_bin" send --wait --timeout "$send_timeout" --json "$term" "$prompt" 2>"$e") || rc=$?
+  send_err=$(cat "$e"); rm -f "$e"
+  return "$rc"
+}
 wait_term() {  # $1 제한(초). hc wait 는 나에게 메시지가 와도 끝난다(reason=message). 그때는 다시 기다린다(최대 3회).
   local out= i
   for i in 1 2 3; do
@@ -222,9 +234,16 @@ fi
 term=$(printf '%s' "$start_out" | jq -r '.address // empty' 2>/dev/null) || term=
 [ -n "$term" ] || { echo "hc run 결과에 주소가 없다($name): $start_out $start_err" >&2; exit 1; }
 # 새 세션이 입력을 받을 준비가 될 때까지 기다린다. 준비되지 않으면 그 터미널을 정리하고 새 세션 생성 실패로 본다.
-ready=$(wait_term 60)
-r_reason=$(printf '%s' "$ready" | jq -r '.reason // empty' 2>/dev/null) || r_reason=
-r_status=$(printf '%s' "$ready" | jq -r '.status // empty' 2>/dev/null) || r_status=
+for i in 1 2 3 4 5; do
+  ready=$(wait_term 60)
+  r_reason=$(printf '%s' "$ready" | jq -r '.reason // empty' 2>/dev/null) || r_reason=
+  r_status=$(printf '%s' "$ready" | jq -r '.status // empty' 2>/dev/null) || r_status=
+  # agy 는 뜰 때 저장된 로그인을 확인하는 동안 잠깐 blocked(kind=auth) 다. 그때만 2초 쉬고 다시 본다.
+  [ "$kind:$r_status" = agy:blocked ] && [ "$i" -lt 5 ] || break
+  # 다시 볼 때 이미 풀렸을 수 있다. 지금도 막혀 있고 이유가 로그인이 아닐 때만 멈춘다.
+  case "$("$hc_bin" get --json "$term" 2>/dev/null | jq -r '.status | "\(.state):\(.kind)"' 2>/dev/null)" in blocked:auth) ;; blocked:*) break ;; esac
+  sleep 2
+done
 case "$r_reason:$r_status" in
   status:idle|status:done) ;;
   *)
@@ -247,11 +266,20 @@ if [ "$auto" = 1 ]; then
   if [ "$claimed" != "$next" ]; then next=$claimed; rename_term; fi  # 다른 호출이 먼저 올렸다: 받은 번호로 표시 라벨을 고친다
   edit_file state rotated_serial true || rotate_uncertain "state.json 기록 실패 — $name($term) 은 떠 있다. 연번은 #$next 로 이미 올렸다. 프롬프트는 보내지 않았다."
 fi
-# 전송 성공 조건: claude·일반 모드 codex 는 턴 종료까지(제한 120초), auto codex 는 전송 시작만(제한 20초).
-send_timeout=120; need_turn_end=1
-if [ "$auto" = 1 ] && [ "$kind" = codex ]; then send_timeout=20; need_turn_end=0; fi
-sent=0
-if send_out=$("$hc_bin" send --wait --timeout "$send_timeout" --json "$term" "$prompt" 2>/dev/null); then
+# 전송 성공 조건: auto claude 는 턴 종료까지(제한 120초. 첫 턴은 반복 엔진 등록만 한다), 그 밖은 전송 시작만(제한 20초).
+# 일반 모드의 첫 턴은 실제 작업이라 몇 분 넘게 간다. 끝나기를 기다리면 잘 시작한 교체를 실패로 보고 닫기 예약까지 건너뛴다.
+send_timeout=20; need_turn_end=0
+if [ "$auto" = 1 ] && [ "$kind" = claude ]; then send_timeout=120; need_turn_end=1; fi
+sent=0; send_ok=0; send_err=
+# 막 뜬 세션은 hc wait 가 idle 이어도 화면 출력이 멎을 때까지 입력을 거절한다(kind=unavailable, "nothing was typed", "still starting").
+# 입력되지 않은 것이 확실한 이 거절만 다시 보낸다(최대 10번, 한 번에 약 5초). 그 밖의 실패는 이미 전달됐을 수 있어 다시 보내지 않는다.
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  if send_term; then send_ok=1; break; fi
+  [ "$(err_kind "$send_err")" = unavailable ] || break
+  case "$send_err" in *"nothing was typed"*"still starting"*) ;; *) break ;; esac
+  [ "$i" = 10 ] || sleep 1
+done
+if [ "$send_ok" = 1 ]; then
   if [ "$need_turn_end" = 1 ]; then
     s_reason=$(printf '%s' "$send_out" | jq -r 'select(.started == true) | .wait.reason // empty' 2>/dev/null) || s_reason=
     # 나에게 온 메시지로 대기가 끊겼으면 새 세션의 턴 종료를 다시 기다린다.
@@ -262,6 +290,7 @@ if send_out=$("$hc_bin" send --wait --timeout "$send_timeout" --json "$term" "$p
   fi
 fi
 if [ "$sent" != 1 ]; then
+  echo "hc send 결과: ${send_err:-오류 없음} ${send_out:-응답 없음}" >&2
   if [ "$auto" = 1 ]; then
     rotate_uncertain "prompt 전송 실패 또는 대기 초과 — $term 상태를 hc get 으로 확인. 세션 연번은 #$next 로 이미 올렸다."
   fi

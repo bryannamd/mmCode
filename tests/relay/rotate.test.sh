@@ -25,6 +25,8 @@ barrier() {  # barrier <이름>: FAKE_BARRIER 개 호출이 모두 도착할 때
 name=; prev=
 for a in "$@"; do [ "$prev" = --name ] && name=$a; prev=$a; done
 case "${1:-}" in
+  ls) [ -z "${FAKE_DENIED:-}" ] || { echo '{"error":{"kind":"unavailable","message":"cannot open core start lock: Operation not permitted (os error 1)"}}' >&2; exit 5; }
+    echo '{"terminals":[]}' ;;
   get)
     # 새 터미널(t1 이 아닌 주소)의 상태를 FAKE_TERM_STATUS(hc get 의 status 객체 JSON)로 정한다
     if [ "${3:-}" != t1 ] && [ -n "${FAKE_TERM_STATUS:-}" ]; then echo "{\"address\":\"$3\",\"labels\":{},\"state\":\"live\",\"status\":$FAKE_TERM_STATUS,\"turn\":0}"
@@ -48,6 +50,9 @@ case "${1:-}" in
     case "${FAKE_WAIT:-}" in
       timeout) echo "{\"children\":[],\"ended\":false,\"reason\":\"timeout\",\"status\":\"working\",\"terminal\":\"$2\",\"turn\":0}" ;;
       blocked) echo "{\"children\":[],\"ended\":true,\"reason\":\"status\",\"status\":\"blocked\",\"terminal\":\"$2\",\"turn\":0}" ;;
+      auth-once)   # agy: 뜰 때 로그인 확인으로 한 번 막혔다가 풀린다
+        if mkdir "$d/auth.done" 2>/dev/null; then echo "{\"children\":[],\"ended\":true,\"reason\":\"status\",\"status\":\"blocked\",\"terminal\":\"$2\",\"turn\":0}"
+        else echo "{\"children\":[],\"ended\":true,\"reason\":\"status\",\"status\":\"idle\",\"terminal\":\"$2\",\"turn\":0}"; fi ;;
       message-once)   # 첫 대기는 나에게 온 메시지로 끊기고, 다음 대기는 정상으로 돌아온다
         if mkdir "$d/msg.done" 2>/dev/null; then echo "{\"children\":[],\"ended\":false,\"reason\":\"message\",\"status\":null,\"terminal\":\"$2\",\"turn\":0}"
         else echo "{\"children\":[],\"ended\":true,\"reason\":\"status\",\"status\":\"idle\",\"terminal\":\"$2\",\"turn\":0}"; fi ;;
@@ -62,6 +67,12 @@ case "${1:-}" in
     fi
     [ -z "${FAKE_DROP_SERIAL_ON_PROMPT:-}" ] || { grep -v '^세션 연번:' "$FAKE_HANDOFF" > "$FAKE_HANDOFF.new"; mv "$FAKE_HANDOFF.new" "$FAKE_HANDOFF"; }
     [ -z "${FAKE_PROMPT_FAIL:-}" ] || fail blocked 9
+    if [ -n "${FAKE_SEND_STARTING:-}" ]; then   # 막 뜬 세션: 처음 N 번은 아무것도 입력하지 않고 거절한다(2026-12-24 실제 응답)
+      n=$(($(cat "$d/starting" 2>/dev/null || echo 0) + 1)); echo "$n" > "$d/starting"
+      if [ "$n" -le "$FAKE_SEND_STARTING" ]; then
+        echo "{\"error\":{\"hint\":\"${FAKE_SEND_HINT:-nothing was typed; check hc read t7, then retry}\",\"kind\":\"${FAKE_SEND_KIND:-unavailable}\",\"message\":\"t7 is still starting: its output has not settled\"}}" >&2; exit 5
+      fi
+    fi
     if [ -n "${FAKE_SEND_MESSAGE:-}" ]; then echo '{"started":true,"status":"idle","turn":0,"wait":{"ended":false,"reason":"message","status":"working","turn":0}}'
     elif [ -n "${FAKE_SEND_TIMEOUT:-}" ]; then echo '{"started":true,"status":"idle","turn":0,"wait":{"ended":false,"reason":"timeout","status":"working","turn":0}}'
     else echo '{"started":true,"status":"idle","turn":0,"wait":{"ended":true,"reason":"status","status":"done","turn":1}}'; fi ;;
@@ -238,7 +249,7 @@ t_serial_plain() {  # 일반 모드: 전송 뒤에 갱신하고 state.json 은 �
   has "$(cat "$fdir/serial.at-prompt")" "(#3)" "prompt 시점 연번(아직 그대로)" || return 1
   has "$(serial)" "(#4)" "최종 연번" || return 1
   [ ! -e "$work/docs/relay/demo/goal" ] || { why="goal 폴더가 생김"; return 1; }
-  has "$(calls | grep '^send')" "--wait --timeout 120 " "send 인자" || return 1
+  has "$(calls | grep '^send')" "--wait --timeout 20 " "send 인자" || return 1
 }
 t_serial_locked() {  # 다른 쪽이 잠금을 쥔 채 옛 내용으로 인계 문서를 되쓰는 동안: 연번 갱신은 기다렸다가 최신 파일에 +1 한다
   local pid n=0
@@ -310,7 +321,7 @@ t_serial_bytes() {  # 연번 갱신은 연번 숫자 말고는 한 바이트도 
   eq "$rc" 0 "exit(stderr: $err)" || return 1
   cmp -s "$handoff" "$work/want.md" || { why="연번 숫자 말고 다른 바이트가 바뀜"; return 1; }
 }
-t_codex_wait() {  # 전송 대기: auto codex 는 전송 시작만(20초), 그 밖은 턴 종료까지(120초)
+t_codex_wait() {  # 전송 대기: auto claude 만 턴 종료까지(120초), 그 밖은 전송 시작만(20초)
   mkcase auto; extra=(CODEX_THREAD_ID=fixture)
   rot demo "$handoff"
   eq "$rc" 0 "auto exit(stderr: $err)" || return 1
@@ -324,14 +335,40 @@ t_codex_wait() {  # 전송 대기: auto codex 는 전송 시작만(20초), 그 �
   rot demo "$handoff"
   has "$(calls | grep '^run')" "model_reasoning_effort=xhigh" "계획자 effort 지정" || return 1
   eq "$rc" 0 "plain exit(stderr: $err)" || return 1
-  has "$(calls | grep '^send')" "--wait --timeout 120 " "일반 모드 codex send 인자" || return 1
+  has "$(calls | grep '^send')" "--wait --timeout 20 " "일반 모드 codex send 인자" || return 1
   mkcase auto; extra=(FAKE_SEND_TIMEOUT=1)
   rot demo "$handoff"
   eq "$rc" 4 "auto claude 턴 대기 초과 exit(stderr: $err)" || return 1
-  mkcase plain; extra=(FAKE_SEND_TIMEOUT=1)
+  local k; for k in claude codex; do   # 일반 모드: 첫 턴이 길어도 시작했으면 성공이고 닫기를 예약한다
+    mkcase plain; extra=(FAKE_SEND_TIMEOUT=1 "ROTATE_KIND=$k")
+    rot demo "$handoff"
+    eq "$rc" 0 "일반 모드 $k 첫 턴이 긴 경우 exit(stderr: $err)" || return 1
+    has "$(serial)" "(#4)" "일반 모드 $k 연번" || return 1
+    has "$(calls)" "--watch t1 t7" "일반 모드 $k 닫기 예약" || return 1
+  done
+}
+t_agy() {  # agy 로 교체: 폴더 신뢰, 시작할 때의 로그인 확인, 샌드박스, auto 거절
+  mkcase plain; extra=(ANTIGRAVITY_AGENT=1 FAKE_WAIT=auth-once 'FAKE_TERM_STATUS={"app":"antigravity","kind":"auth","msg":"Sign in required","state":"blocked"}')
   rot demo "$handoff"
-  eq "$rc" 1 "일반 모드 claude 턴 대기 초과 exit(stderr: $err)" || return 1
-  has "$(serial)" "(#3)" "일반 모드 대기 초과 연번(그대로)" || return 1
+  eq "$rc" 0 "exit(stderr: $err)" || return 1
+  has "$(calls | grep '^run')" '-- agy --settings {"trustedWorkspaces": ["' "agy 실행 인자" || return 1
+  has "$(calls)" "--watch t1 t7" "닫기 예약" || return 1
+  mkcase plain; extra=(ROTATE_KIND=agy FAKE_WAIT=auth-once 'FAKE_TERM_STATUS={"app":"antigravity","state":"idle"}')   # 다시 볼 때는 이미 풀렸다(2026-12-27 실제)
+  rot demo "$handoff"
+  eq "$rc" 0 "이미 풀린 로그인 확인 exit(stderr: $err)" || return 1
+  mkcase plain; extra=(ROTATE_KIND=agy FAKE_WAIT=blocked 'FAKE_TERM_STATUS={"app":"antigravity","kind":"permission","msg":"Trust this folder?","state":"blocked"}')
+  rot demo "$handoff"
+  eq "$rc" 1 "권한 창 exit" || return 1
+  eq "$(count '^wait t7 ')" 1 "권한 창 wait 호출 수(다시 기다리지 않는다)" || return 1
+  mkcase auto; extra=(ROTATE_KIND=agy)
+  rot demo "$handoff"
+  eq "$rc" 2 "auto exit" || return 1
+  eq "$(count '^run')" 0 "auto run 호출 수" || return 1
+  mkcase plain; extra=(ROTATE_KIND=agy FAKE_DENIED=1)
+  rot demo "$handoff"
+  eq "$rc" 3 "샌드박스 exit" || return 1
+  has "$err" "샌드박스 밖" stderr || return 1
+  eq "$(count '^run')" 0 "샌드박스 run 호출 수" || return 1
 }
 t_labels() {  # 내 탭 라벨이 있으면 같은 탭에 보이게 붙이고, 없으면 붙이지 않고 알린다. 새 세션은 부모 없이 띄운다
   local r
@@ -410,6 +447,38 @@ t_send_message() {  # 전송 뒤 대기가 메시지로 끊기면 턴 종료를 
   eq "$rc" 0 "exit(stderr: $err)" || return 1
   eq "$(count '^wait t7 ')" 2 "wait 호출 수(준비 1 + 전송 뒤 1)" || return 1
   eq "$(count '^keys')" 0 "keys 호출 수" || return 1
+}
+t_send_starting() {  # 잡을 결함: 막 뜬 세션이 입력 없이 거절한 것을 전달 실패로 보고 멈춘다. 다시 보내면 된다
+  local m k
+  for m in auto:claude auto:codex plain:claude; do
+    k=${m#*:}; mkcase "${m%:*}"; extra=(FAKE_SEND_STARTING=2 "ROTATE_KIND=$k")
+    rot demo "$handoff"
+    eq "$rc" 0 "$m exit(stderr: $err)" || return 1
+    eq "$(count '^send')" 3 "$m send 호출 수(거절 2 + 성공 1)" || return 1
+    eq "$(sleeps)" 2 "$m 다시 보내기 전 쉰 횟수" || return 1
+    has "$(serial)" "(#4)" "$m 연번(한 번만 오른다)" || return 1
+    eq "$(count '^keys')" 0 "$m keys 호출 수" || return 1
+  done
+}
+t_send_starting_limit() {  # 계속 거절되면 상한에서 멈추고, 이유를 알린다
+  mkcase auto; extra=(FAKE_SEND_STARTING=99)
+  rot demo "$handoff"
+  eq "$rc" 4 "exit" || return 1
+  eq "$(count '^send')" 10 "send 호출 수(상한)" || return 1
+  has "$err" "output has not settled" stderr || return 1
+}
+t_send_no_blind_retry() {  # 입력됐을 수 있는 실패는 다시 보내지 않는다(지시가 두 번 들어간다)
+  mkcase auto; extra=(FAKE_SEND_STARTING=99 FAKE_SEND_KIND=blocked)
+  rot demo "$handoff"
+  eq "$rc" 4 "exit" || return 1
+  eq "$(count '^send')" 1 "다른 종류 거절의 send 호출 수" || return 1
+  mkcase auto; extra=(FAKE_SEND_STARTING=99 "FAKE_SEND_HINT=it may have been typed")
+  rot demo "$handoff"
+  eq "$rc" 4 "exit" || return 1
+  eq "$(count '^send')" 1 "입력 여부를 모르는 거절의 send 호출 수" || return 1
+  mkcase auto; extra=(FAKE_SEND_TIMEOUT=1)
+  rot demo "$handoff"
+  eq "$(count '^send')" 1 "대기 초과 send 호출 수" || return 1
 }
 t_run_stderr() {  # hc run 이 성공하면서 stderr 에 경고를 찍어도 주소를 읽는다
   mkcase plain; extra=(FAKE_RUN_STDERR=1)
@@ -537,8 +606,9 @@ t_hc_bin() {  # ROTATE_HC_BIN 이 지정한 실행 파일로 모든 hc 호출이
 
 run() { why=; if "t_$1"; then pass=$((pass + 1)); echo "PASS $1"; else fail=$((fail + 1)); echo "FAIL $1: ${why:-조건 불일치}"; fi; }
 for t in print_claude print_codex print_plain print_position print_missing auto_detect \
-         serial_auto serial_plain serial_locked serial_race_values serial_bytes claim_concurrent serial_line_gone codex_wait labels \
+         serial_auto serial_plain serial_locked serial_race_values serial_bytes claim_concurrent serial_line_gone codex_wait agy labels \
          start_fail not_ready prompt_fail_auto prompt_fail_twice prompt_fail_plain state_write_fail esc_fail input_errors outside_herdr \
-         name_taken hc_bin wait_message send_message run_stderr not_ready_reason close_reserved close_unverified close_not_on_fail; do run "$t"; done
+         name_taken hc_bin wait_message send_message run_stderr not_ready_reason close_reserved close_unverified close_not_on_fail \
+         send_starting send_starting_limit send_no_blind_retry; do run "$t"; done
 echo "시험 $((pass + fail))개 · 실패 ${fail}개"
 [ "$fail" -eq 0 ]

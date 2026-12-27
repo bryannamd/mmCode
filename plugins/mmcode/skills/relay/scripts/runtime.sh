@@ -4,10 +4,12 @@ relay_kind() {
   local kind=${ROTATE_KIND:-}
   if [ -z "$kind" ]; then
     kind=claude
-    if [ -z "${CLAUDECODE:-}" ] && [ -n "${CODEX_THREAD_ID:-}${CODEX_SANDBOX:-}" ]; then kind=codex; fi
+    if [ -n "${CLAUDECODE:-}" ]; then :
+    elif [ -n "${CODEX_THREAD_ID:-}${CODEX_SANDBOX:-}" ]; then kind=codex
+    elif [ -n "${ANTIGRAVITY_AGENT:-}" ]; then kind=agy; fi
   fi
   case "$kind" in
-    claude|codex) echo "$kind" ;;
+    claude|codex|agy) echo "$kind" ;;
     *) echo "ROTATE_KIND 값이 잘못됐다: $kind" >&2; return 2 ;;
   esac
 }
