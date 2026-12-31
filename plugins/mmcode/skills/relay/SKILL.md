@@ -64,7 +64,7 @@ description: 큰 작업을 "단위 표"로 쪼개 브리프→일꾼→독립 �
    - 결정: 사람의 답이 필요하면 `ask <단위|-> --question <질문> [--recommend <추천>] [--impact <영향>] [--option <선택지>]…`로 묻는다. 그 단위는 `decision`으로 멈춘다. 답은 `answer <ID> --answer <답> [--by user|planner|cross-review] [--undo <되돌리는 방법>]`로 적고, 적으면 멈춤이 풀린다. 결정 대기열은 `<프로젝트>/.mmcode/DECISIONS.md`에 생성된다(손으로 고치지 않는다).
    - 지시: 사용자나 모니터가 `direct <message|stop-after|interrupt|reorder|resume> [--text <글>] [--terminal <주소>]`로 보낸다. 계획자는 단위 경계마다 `show`로 열린 지시를 읽고, 따랐으면 `applied <ID>`, 따르지 않았으면 `rejected <ID> --reason <이유>`를 적는다(`stop-after`·`interrupt`는 거부할 수 없다). 열린 `stop-after`가 있으면 다음 단위의 `move … build`가 거부된다. 열린 `interrupt`는 `gate`(도구 호출 전 훅용, 종료 코드 2)가 도구 호출을 막는다. 둘 다 사용자의 `direct resume`으로 풀린다. 계획자는 `direct resume`을 스스로 실행하지 않는다.
    - relay가 아닌 세션과 codex·agy는 `<HANDOFF.md>` 자리에 프로젝트 폴더를 넣어 `ask`·`answer`·`direct`·`applied`·`rejected`·`gate`·`show`만 쓴다.
-7. **교체 판단**: R7 기준에 따라 `rotate`한다.
+7. **교체 판단**: R7에 따라 유지 또는 교체를 판단한다. 인계 요약은 1,000~2,000토큰을 목표로 하며 상태표·열린 지시·미커밋 변경·진행 중인 작업을 보존한다.
 
 ## rotate — 세션 교체 (Herdr 전용)
 
@@ -102,7 +102,7 @@ init(auto) → 반복 엔진 등록(1회) → [반복] → 완료 보고와 자�
 8. **통합 검수**: Codex에서는 새 `integration` 세션을 쓴다. 조건 평가가 완료 판정일 때 단위 간 정합·중복·빠진 연결만 본다(`goal/INTEGRATION_REVIEW.md`). `필수 수정`이 없으면 `/loop`를 `stop`하고 완료 보고로 간다. `필수 수정`이 있으면 7단계로 보정하고, 조건을 다시 통과하고 바뀐 부분의 재검수에 `필수 수정`이 없어야 완료다(회차 상한 2).
 9. **경계 점검(뒤)·중단**: 최대 시간·최대 반복·보정 상한·`blocked`를 본다. 조건 평가와 통합 검수를 통과해 남은 단위가 없으면 완료 보고가 먼저다. 결정 대기로 남긴 단위(R15 ①)는 다른 단위를 시작할 수 있는 동안 멈춤 사유가 아니다. 그런 단위만 남았으면 `eval-goal.sh stop blocked:<단위>`로 멈추고 열린 결정을 중단 보고에 적는다. 멈추면 `eval-goal.sh stop <사유>`를 부르고 `/loop`를 `stop`한다. 사유 값과 기록 규칙은 R15 ③.
 10. **완료 보고와 자동 정리**: Claude에서만 `eval-goal.sh unprep <HANDOFF.md>`를 실행해 1단계의 `prep`가 넣은 Bash 허용을 뺀다. 막히면 그 항목을 지울 후보로 남긴다. 그다음 `references/closing.md` 1~4번 항목이 남았는지 본다. 지우지 않고 목록만 만든다. 남은 것이 없으면 closing.md 5번(재개 블록에 `계획 종료 <날짜>`, 자동 승인 줄은 `소진`)을 바로 적는다. 지우는 일이 없어 사용자 확인이 필요 없다. 그다음 plan 완료 화면을 쓴다(`stopped_reason`=`done`). 계획자와 교차 검토가 실행 중에 정한 결정을 되돌리는 방법과 함께 적는다(`.mmcode/DECISIONS.md`의 답한 결정). 단위별 커밋은 자동 승인 범위 안에서 이미 끝나 있다. 남은 일에는 사용자가 정할 것만 적는다: 지울 후보 목록(있을 때만. 이때는 `close 필요`라고 쓰고 5번 표시는 하지 않는다), `docs/relay/<plan>/` 기록 문서 커밋 여부, 교훈 기록 여부(작업 폴더 밖 쓰기). 지울 후보가 없으면 `close 불필요`라고 쓴다.
-11. **교체 판단·교체**: 판단은 R7 그대로다. Herdr 안에서는 같은 턴에서 `eval-goal.sh stop rotate`로 `stopped_reason`을 적고 `rotate.sh`를 실행한다. 종료 코드 0 = 성공(`/loop` stop, "교체 완료" 한 줄). 1 = 생성 전 실패(한 번 더 시도하고 또 실패하면 `rotate-failed`로 중단. 0·1·4 밖의 코드는 재시도 없이 같다). 4 = 새 세션은 떴으나 전송·대기 실패(rotate.sh가 `rotate-uncertain`을 기록하고 새 터미널에 `hc keys <주소> esc`를 보낸다. 이 세션도 `/loop` stop). 연번은 rotate.sh가 전송 전에 +1 하고 `rotated_serial`을 남긴다. 새 세션 첫 턴에서 Claude는 전이표대로 등록만 하고 턴을 끝내고(단위 작업은 첫 깨우기에서 시작), Codex(`ROTATE_KIND=codex`)는 바로 반복 본문에 들어간다. Herdr 밖에서는 인계 문서를 갱신하고 `stopped_reason`=`rotate`로 멈춘 뒤 새 세션 시작을 안내한다.
+11. **교체 판단·교체**: R7에 따라 교체하지 않으면 다음 반복으로 간다. 교체가 승인된 경우에만 아래 절차를 따른다. Herdr 안에서는 같은 턴에서 `eval-goal.sh stop rotate`로 `stopped_reason`을 적고 `rotate.sh`를 실행한다. 종료 코드 0 = 성공(`/loop` stop, "교체 완료" 한 줄). 1 = 생성 전 실패(한 번 더 시도하고 또 실패하면 `rotate-failed`로 중단. 0·1·4 밖의 코드는 재시도 없이 같다). 4 = 새 세션은 떴으나 전송·대기 실패(rotate.sh가 `rotate-uncertain`을 기록하고 새 터미널에 `hc keys <주소> esc`를 보낸다. 이 세션도 `/loop` stop). 연번은 rotate.sh가 전송 전에 +1 하고 `rotated_serial`을 남긴다. 새 세션 첫 턴에서 Claude는 전이표대로 등록만 하고 턴을 끝내고(단위 작업은 첫 깨우기에서 시작), Codex(`ROTATE_KIND=codex`)는 바로 반복 본문에 들어간다. Herdr 밖에서는 인계 문서를 갱신하고 `stopped_reason`=`rotate`로 멈춘 뒤 새 세션 시작을 안내한다.
 12. **resume 전이표**: 새 세션·중단 뒤·비정상 종료 뒤 공통이다. 사람이 resume를 부른 것이 곧 재개 승인이다. 연번은 실제로 등록·진입하는 행(1·2·4행)에서만 갱신한다. `rotated_serial`이 있으면 읽기만 하고 표시를 지우며, 없으면 +1 한다. 안내만 하는 3·5행은 연번과 표시를 건드리지 않는다.
 
 | 행 | `stopped_reason` | 재개 블록 `중단:` 줄 또는 상태표 `blocked` 행 | resume가 하는 일 |
@@ -122,5 +122,5 @@ init(auto) → 반복 엔진 등록(1회) → [반복] → 완료 보고와 자�
 ## 금지
 
 - 인계 문서에 서술 누적, 상태를 두 파일에 중복.
-- 자기 터미널 close, 이전 터미널이 working 인데 close. 세션당 단위 수 상한은 R7.
+- 자기 터미널 close, 이전 터미널이 working 인데 close. R7 승인 없이 세션 교체.
 - 스킬 안에서 커밋 자동 승인·권한 완화를 기본값으로 두는 것.

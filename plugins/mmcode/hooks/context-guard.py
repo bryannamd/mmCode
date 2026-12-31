@@ -6,7 +6,7 @@ Claude Code와 Codex가 같은 hooks.json으로 부른다. 표준 라이브러�
   1. 상태줄이 남긴 값: $TMPDIR/mmcode-ctx/<session_id>.json 의 used_percentage (Claude, statusline-tap.sh)
   2. Codex 대화 기록(transcript_path): 마지막 token_count 의 last_token_usage.input_tokens / model_context_window
   3. Claude 대화 기록(transcript_path): 마지막 assistant usage 의 입력 토큰 합 / 창 크기
-     창 크기는 MMCODE_CONTEXT_WINDOW, 없으면 200k를 넘은 경우에만 1M으로 본다(200k 창인지 1M 창인지 훅은 알 수 없다).
+     창 크기는 MMCODE_CONTEXT_WINDOW가 있을 때만 사용한다.
 사용률을 모르면 아무것도 넣지 않는다(추정으로 경고하지 않는다). 기준은 MMCODE_CONTEXT_THRESHOLD(%)로 바꾼다.
 어떤 오류가 나도 프롬프트를 막지 않는다(항상 exit 0).
 """
@@ -50,7 +50,7 @@ def from_transcript(path):
     if codex is not None:
         return codex, "AGENTS.md"
     if claude:
-        window = int(os.environ.get("MMCODE_CONTEXT_WINDOW", "0")) or (1_000_000 if claude > 200_000 else 0)
+        window = int(os.environ.get("MMCODE_CONTEXT_WINDOW", "0"))
         return (100 * claude / window, "CLAUDE.md") if window else None
     return None
 
@@ -79,7 +79,7 @@ def main():
     text = (
         f"컨텍스트 사용률 {pct:.0f}% (기준 {THRESHOLD:.0f}%). "
         f"현재 작업 단위를 마친 뒤 적용 중인 {rules}의 세션 인계 규칙을 따른다. "
-        "자동 인계 지시가 없으면 현재 세션을 유지한다. "
+        "같은 작업은 자동 압축으로 이어간다. 사용자 지시나 사전 승인 조건 없이 세션을 교체하지 않는다. "
         "인계할 때는 목표, 바꾼 파일과 미커밋 상태, 검증 결과, 남은 일을 기록한다. "
         "커밋과 푸시는 기존 승인 규칙을 따른다."
     )

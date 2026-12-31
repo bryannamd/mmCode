@@ -26,6 +26,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert [r for r in ("CLAUDE.md", "AGENTS.md") if r in text] == [rules], text
         assert "묻지 말고" not in text and "HANDOFF_RULES.md" not in text, text
 
+        assert "자동 압축" in text and "교체하지 않는다" in text, text
+
     payload = {"transcript_path": str(log)}
     check(payload)
     for tokens in (69, 70):
@@ -34,6 +36,10 @@ with tempfile.TemporaryDirectory() as tmp:
         check(payload, "AGENTS.md" if tokens == 70 else None)
         log.write_text(json.dumps({"type": "assistant", "message": {"usage": {"input_tokens": tokens}}}))
         check(payload, "CLAUDE.md" if tokens == 70 else None)
+
+    env.pop("MMCODE_CONTEXT_WINDOW")
+    log.write_text(json.dumps({"type": "assistant", "message": {"usage": {"input_tokens": 900000}}}))
+    check(payload)
 
     tap = Path(tmp) / "mmcode-ctx" / "example.json"
     tap.parent.mkdir()
