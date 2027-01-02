@@ -114,6 +114,14 @@ codex plugin marketplace add https://github.com/bryannamd/mmCode
 codex plugin add mmcode@mmcode
 ```
 
+### 코딩 작업 자동 진입
+
+플러그인과 전역 지침 파일이 있는 도구만 골라 저장소 루트에서 실행합니다.
+`python3 scripts/auto-entry.py --apply claude codex agy`는 기존 지침을 홈 폴더에 백업하고 자동 진입 규칙을 넣습니다.
+`--apply`를 빼면 검사만 합니다. 변경이 필요하면 종료 코드 1을 반환합니다.
+새 세션부터 코딩 요청에 경로와 워커별 모델·추론 수준 계획을 먼저 표시합니다. 단순 질문과 사소한 수정은 제외합니다.
+플러그인을 갱신해도 전역 지침은 유지됩니다. 규칙이 바뀌면 같은 명령을 다시 실행합니다.
+
 ### 설치 확인
 
 Claude Code에서는 `/probe`, Codex에서는 `$mmcode:probe`를 입력합니다. 표식 한 줄이 나오면 설치된 것입니다.
